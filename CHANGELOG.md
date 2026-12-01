@@ -1,3 +1,10 @@
+## [1.13.12](https://github.com/martynvdijke/board-games/compare/v1.13.11...v1.13.12) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update module modernc.org/sqlite to v1.64.0 ([42c3f43](https://github.com/martynvdijke/board-games/commit/42c3f4332e5bc9c34fae4f69437f52a845c401ba))
+
 ## [1.13.11](https://github.com/martynvdijke/board-games/compare/v1.13.10...v1.13.11) (2026-11-30)
 
 ## [1.13.10](https://github.com/martynvdijke/board-games/compare/v1.13.9...v1.13.10) (2026-11-27)
