@@ -1,3 +1,11 @@
+## [1.13.14](https://github.com/martynvdijke/board-games/compare/v1.13.13...v1.13.14) (2026-12-04)
+
+
+### Bug Fixes
+
+* **trmnl:** lint and push the plugin at trmnl/ root ([202212d](https://github.com/martynvdijke/board-games/commit/202212d242e64cd866117355c67702a50850fe85))
+* **trmnl:** use an available Ruby for the lint job ([72067d6](https://github.com/martynvdijke/board-games/commit/72067d6327a4eca1dede829fbfb635a3372b8b29))
+
 ## [1.13.13](https://github.com/martynvdijke/board-games/compare/v1.13.12...v1.13.13) (2026-12-02)
 
 ## [1.13.12](https://github.com/martynvdijke/board-games/compare/v1.13.11...v1.13.12) (2026-12-01)
