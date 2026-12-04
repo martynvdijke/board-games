@@ -1,0 +1,47 @@
+<div class="columns">
+  <div class="column">
+    {% if pick %}
+    <div class="item">
+      <div class="content">
+        <span class="label">Today's pick</span>
+        <span class="value value--large">{{ pick.name }}</span>
+        <span class="label">{{ pick.reason }}</span>
+      </div>
+      <div class="meta">
+        {% if pick.players != '' %}<span class="label">{{ pick.players }}</span>{% endif %}
+        {% if pick.playtime != '' %}<span class="label">{{ pick.playtime }}</span>{% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="item">
+      <div class="content">
+        <span class="value value--medium">No pick today</span>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  <div class="column">
+    <div class="item">
+      <div class="content">
+        <span class="label">Owned</span>
+        <span class="value value--medium">{{ stats.owned }}</span>
+      </div>
+    </div>
+    <div class="item">
+      <div class="content">
+        <span class="label">Unplayed</span>
+        <span class="value value--medium">{{ stats.unplayed }}</span>
+      </div>
+    </div>
+    <div class="item">
+      <div class="content">
+        <span class="label">Plays this year</span>
+        <span class="value value--medium">{{ stats.plays_this_year }}</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="title_bar">
+  <span class="title">Board Game Pick</span>
+</div>

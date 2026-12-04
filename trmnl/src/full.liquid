@@ -1,0 +1,62 @@
+<div class="layout layout--col layout--stretch gap">
+  {% if error %}
+    <div class="item">
+      <span class="value value--medium">{{ error }}</span>
+    </div>
+  {% else %}
+    {% if pick %}
+    <div class="item">
+      <img class="image image-cover image-dither rounded" src="{{ pick.cover_url }}" />
+    </div>
+    <div class="item">
+      <div class="content">
+        <span class="value value--medium lg:value--large">{{ pick.name }}</span>
+        <span class="label">{{ pick.reason }}</span>
+      </div>
+      <div class="meta">
+        {% if pick.year != 0 %}<span class="label">{{ pick.year }}</span>{% endif %}
+        {% if pick.players != '' %}<span class="label">{{ pick.players }}</span>{% endif %}
+        {% if pick.playtime != '' %}<span class="label">{{ pick.playtime }}</span>{% endif %}
+        {% if pick.rating != '' %}<span class="label">Rated {{ pick.rating }}</span>{% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="item">
+      <div class="content">
+        <span class="value value--medium">No pick today</span>
+        <span class="label">Add games to your collection to get a daily recommendation.</span>
+      </div>
+    </div>
+    {% endif %}
+    <div class="hr"></div>
+    <div class="grid grid--cols-4">
+      <div class="item">
+        <div class="content">
+          <span class="label">Owned</span>
+          <span class="value value--medium">{{ stats.owned }}</span>
+        </div>
+      </div>
+      <div class="item">
+        <div class="content">
+          <span class="label">Unplayed</span>
+          <span class="value value--medium">{{ stats.unplayed }}</span>
+        </div>
+      </div>
+      <div class="item">
+        <div class="content">
+          <span class="label">Plays this year</span>
+          <span class="value value--medium">{{ stats.plays_this_year }}</span>
+        </div>
+      </div>
+      <div class="item">
+        <div class="content">
+          <span class="label">Total plays</span>
+          <span class="value value--medium">{{ stats.total_plays }}</span>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+  <div class="title_bar">
+    <span class="title">Board Game Pick</span>
+  </div>
+</div>

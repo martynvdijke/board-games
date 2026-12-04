@@ -1,0 +1,28 @@
+<div class="layout layout--col gap">
+  <div class="item">
+    <div class="content">
+      <span class="label">Today's pick</span>
+      {% if pick %}
+      <span class="value value--medium">{{ pick.name }}</span>
+      <span class="label">{{ pick.reason }}</span>
+      {% else %}
+      <span class="value value--medium">No pick today</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="hr"></div>
+  <div class="item">
+    <div class="content">
+      <span class="label">Unplayed</span>
+      <span class="value value--medium">{{ stats.unplayed }}</span>
+    </div>
+  </div>
+  <div class="item">
+    <div class="content">
+      <span class="label">{{ stats.owned }} owned · {{ stats.total_plays }} plays</span>
+    </div>
+  </div>
+</div>
+<div class="title_bar">
+  <span class="title">Board Game Pick</span>
+</div>
