@@ -1,3 +1,10 @@
+## [1.13.16](https://github.com/martynvdijke/board-games/compare/v1.13.15...v1.13.16) (2026-12-06)
+
+
+### Bug Fixes
+
+* **trmnl:** correct layout primitives and error states ([9bdfed6](https://github.com/martynvdijke/board-games/commit/9bdfed6ea0d2a9f44de5a160fe60cc12f8ffd4e7))
+
 ## [1.13.15](https://github.com/martynvdijke/board-games/compare/v1.13.14...v1.13.15) (2026-12-06)
 
 
