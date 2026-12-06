@@ -1,3 +1,10 @@
+## [1.13.15](https://github.com/martynvdijke/board-games/compare/v1.13.14...v1.13.15) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([9d0039f](https://github.com/martynvdijke/board-games/commit/9d0039f2cca975ccf10113bffed3fd9b472bf892))
+
 ## [1.13.14](https://github.com/martynvdijke/board-games/compare/v1.13.13...v1.13.14) (2026-12-04)
 
 
