@@ -1,19 +1,21 @@
 <div class="layout layout--col layout--stretch gap">
   {% if error %}
     <div class="item">
-      <span class="value value--medium">{{ error }}</span>
+      <span class="value value--small">Not connected</span>
+      <span class="label">Check the URL and API token in this plugin's settings.</span>
+      <span class="label label--small">{{ error | truncate: 90 }}</span>
     </div>
   {% else %}
     {% if pick %}
     <div class="item">
-      <img class="image image-cover image-dither rounded" src="{{ pick.cover_url }}" />
+      <img class="image image--cover image-dither rounded w--full h--52" src="{{ pick.cover_url }}" />
     </div>
     <div class="item">
       <div class="content">
         <span class="value value--medium lg:value--large">{{ pick.name }}</span>
         <span class="label">{{ pick.reason }}</span>
       </div>
-      <div class="meta">
+      <div class="flex flex--row flex--wrap gap--small">
         {% if pick.year != 0 %}<span class="label">{{ pick.year }}</span>{% endif %}
         {% if pick.players != '' %}<span class="label">{{ pick.players }}</span>{% endif %}
         {% if pick.playtime != '' %}<span class="label">{{ pick.playtime }}</span>{% endif %}
@@ -56,7 +58,8 @@
       </div>
     </div>
   {% endif %}
-  <div class="title_bar">
+
+</div>
+<div class="title_bar">
     <span class="title">Board Game Pick</span>
   </div>
-</div>

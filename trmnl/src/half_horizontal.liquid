@@ -1,3 +1,4 @@
+<div class="layout layout--col layout--stretch gap">
 <div class="columns">
   <div class="column">
     {% if pick %}
@@ -7,7 +8,7 @@
         <span class="value value--large">{{ pick.name }}</span>
         <span class="label">{{ pick.reason }}</span>
       </div>
-      <div class="meta">
+      <div class="flex flex--row flex--wrap gap--small">
         {% if pick.players != '' %}<span class="label">{{ pick.players }}</span>{% endif %}
         {% if pick.playtime != '' %}<span class="label">{{ pick.playtime }}</span>{% endif %}
       </div>
@@ -41,7 +42,7 @@
     </div>
   </div>
 </div>
-
+</div>
 <div class="title_bar">
   <span class="title">Board Game Pick</span>
 </div>
