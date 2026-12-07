@@ -1,3 +1,10 @@
+# [1.14.0](https://github.com/martynvdijke/board-games/compare/v1.13.17...v1.14.0) (2026-12-07)
+
+
+### Features
+
+* **notifications:** enable Firebase Cloud Messaging ([6381234](https://github.com/martynvdijke/board-games/commit/6381234d7e63117eaa993b6014096880ab6daa57))
+
 ## [1.13.17](https://github.com/martynvdijke/board-games/compare/v1.13.16...v1.13.17) (2026-12-06)
 
 ## [1.13.16](https://github.com/martynvdijke/board-games/compare/v1.13.15...v1.13.16) (2026-12-06)
