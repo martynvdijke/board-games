@@ -13,6 +13,7 @@ import (
 	"boardgames/internal/bgg"
 	"boardgames/internal/collection"
 	"boardgames/internal/db"
+	"boardgames/internal/push"
 	"boardgames/internal/yearreview"
 )
 
@@ -161,6 +162,24 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 		Settings: settings, Runs: runs, Tokens: tokens, Sessions: sessionViews, DocsURL: "/api/docs",
 		Shares: shares, ShareYears: shareYears,
 		IsAdmin: user.Role == "admin", BGGTokenConfigured: token != "", BGGTokenSource: source,
+	}
+	if data.IsAdmin && h.Push != nil {
+		if cfg, err := h.Push.ClientConfig(ctx); err == nil {
+			data.PushEnabled = cfg.Enabled
+			data.PushProjectID = cfg.ProjectID
+			data.PushAPIKey = cfg.APIKey
+			data.PushAppID = cfg.AppID
+			data.PushSenderID = cfg.SenderID
+			data.PushUsable = cfg.Usable()
+		} else {
+			slog.Warn("load push config", "error", err)
+		}
+		if pushSettings, err := h.Push.Load(ctx); err == nil {
+			data.PushServiceAccountSet = pushSettings.ServiceAccount != ""
+		}
+		if n, err := h.Push.CountActiveDevices(ctx); err == nil {
+			data.PushDeviceCount = n
+		}
 	}
 	p := h.page(r, "Settings", "settings", "")
 	p.Data = data
@@ -431,4 +450,77 @@ func boolInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+// savePush stores the instance-wide FCM settings. The service-account JSON is
+// write-only: leaving it blank keeps the stored value.
+func (h *Handler) savePush(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := contextWithTimeout(r, 15*time.Second)
+	defer cancel()
+	user := auth.UserFromContext(r.Context())
+	if user == nil || user.Role != "admin" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if h.Push == nil {
+		h.flashRedirect(w, r, "/settings#push", "Push notifications are not available", "error")
+		return
+	}
+	_ = r.ParseForm()
+	in := push.Settings{
+		Enabled:        r.PostForm.Has("push_enabled"),
+		ProjectID:      strings.TrimSpace(r.PostForm.Get("push_project_id")),
+		APIKey:         strings.TrimSpace(r.PostForm.Get("push_api_key")),
+		AppID:          strings.TrimSpace(r.PostForm.Get("push_app_id")),
+		SenderID:       strings.TrimSpace(r.PostForm.Get("push_sender_id")),
+		ServiceAccount: strings.TrimSpace(r.PostForm.Get("push_service_account")),
+	}
+	clear := r.PostForm.Has("push_clear_service_account")
+	if err := h.Push.SaveSettings(ctx, in, clear); err != nil {
+		slog.Warn("save push settings", "error", err)
+		h.flashRedirect(w, r, "/settings#push", "Push settings couldn't be saved: "+err.Error(), "error")
+		return
+	}
+	h.flashRedirect(w, r, "/settings#push", "Push notification settings saved", "success")
+}
+
+// sendPushTest delivers one notification to every registered device.
+func (h *Handler) sendPushTest(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := contextWithTimeout(r, 20*time.Second)
+	defer cancel()
+	user := auth.UserFromContext(r.Context())
+	if user == nil || user.Role != "admin" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	notifier := h.PushNotifier
+	if notifier == nil && h.Push != nil {
+		notifier = push.NewNotifier(h.Push)
+	}
+	if notifier == nil {
+		h.flashRedirect(w, r, "/settings#push", "Push notifications are not available", "error")
+		return
+	}
+	sent, failed, err := notifier.Send(ctx, push.Notification{
+		Title: "Test notification",
+		Body:  "The Shelf notifications are working.",
+	})
+	switch {
+	case err != nil:
+		slog.Warn("send push test", "error", err)
+		h.flashRedirect(w, r, "/settings#push", "Test notification couldn't be sent: "+err.Error(), "error")
+	case sent == 0 && failed == 0:
+		h.flashRedirect(w, r, "/settings#push", "No devices are registered yet. Open the Android app once while push is enabled.", "error")
+	case failed > 0:
+		h.flashRedirect(w, r, "/settings#push", fmt.Sprintf("Test sent: %d delivered, %d failed", sent, failed), "error")
+	default:
+		h.flashRedirect(w, r, "/settings#push", fmt.Sprintf("Test notification sent to %d %s", sent, plural(sent, "device", "devices")), "success")
+	}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

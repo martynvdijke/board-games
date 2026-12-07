@@ -90,6 +90,48 @@
   </section>
   {{end}}
 
+  {{if $d.IsAdmin}}
+  <section class="panel" id="push" aria-labelledby="push-title">
+    <div class="panel-head panel-head--wrap">
+      <h2 id="push-title" class="section-title">Push notifications</h2>
+      {{if $d.PushUsable}}
+      <span class="status-badge is-owned"><svg aria-hidden="true"><use href="#i-check"/></svg> Enabled{{if $d.PushDeviceCount}} · {{$d.PushDeviceCount}} {{if eq $d.PushDeviceCount 1}}device{{else}}devices{{end}}{{end}}</span>
+      {{else if $d.PushEnabled}}
+      <span class="status-badge">Incomplete</span>
+      {{else}}
+      <span class="status-badge">Off</span>
+      {{end}}
+    </div>
+    <p class="panel-copy">Send notifications to the Android app through Firebase Cloud Messaging. The Firebase client values are served to the app at runtime, so it needs no <code>google-services.json</code>. The service account is stored encrypted and never shown again.</p>
+    <form method="post" action="/settings/push" class="stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label class="check check--card">
+        <input type="checkbox" name="push_enabled" value="1" {{if $d.PushEnabled}}checked{{end}} aria-describedby="push-enable-help">
+        <span><strong>Enable push notifications</strong><small>Requires every field below, including the service account.</small></span>
+      </label>
+      <p class="fine-print" id="push-enable-help">Turning this off stops delivery but keeps the saved configuration and device registrations.</p>
+      <div class="field-grid">
+        <label class="field"><span>Firebase project ID</span><input type="text" name="push_project_id" value="{{$d.PushProjectID}}" placeholder="the-shelf-prod" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>Messaging sender ID</span><input type="text" name="push_sender_id" value="{{$d.PushSenderID}}" placeholder="1234567890" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <label class="field"><span>Web API key</span><input type="text" name="push_api_key" value="{{$d.PushAPIKey}}" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Android app ID</span><input type="text" name="push_app_id" value="{{$d.PushAppID}}" placeholder="1:1234567890:android:abc123" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Service account JSON <span class="field-optional">write-only</span></span>
+        <textarea name="push_service_account" rows="4" autocomplete="off" spellcheck="false" placeholder="{{if $d.PushServiceAccountSet}}Stored — leave blank to keep{{else}}Paste the service-account JSON file{{end}}"></textarea>
+        <span class="fine-print">{{if $d.PushServiceAccountSet}}A service account is configured. {{end}}Firebase console → Project settings → Service accounts → Generate new private key.</span>
+      </label>
+      {{if $d.PushServiceAccountSet}}
+      <label class="check check--inline"><input type="checkbox" name="push_clear_service_account" value="1"><span>Clear the stored service account</span></label>
+      {{end}}
+      <div class="form-actions"><button class="button button--primary button--small" type="submit">Save push settings</button></div>
+    </form>
+    <form method="post" action="/settings/push/test" class="settings-token-remove">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="button button--ghost button--small" type="submit" {{if not $d.PushUsable}}disabled{{end}}>Send test notification</button>
+    </form>
+  </section>
+  {{end}}
+
   <section class="panel" aria-labelledby="appearance-title">
     <div class="panel-head"><h2 id="appearance-title" class="section-title">Appearance</h2></div>
     <p class="panel-copy">Warm paper in daylight, deep ink after dark. Follow the system or choose one.</p>

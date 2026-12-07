@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../telemetry/telemetry.dart';
 import 'api_exception.dart';
 import 'models.dart';
+import '../notifications/push_config.dart';
 
 class GamesPage {
   const GamesPage({
@@ -114,6 +115,47 @@ class ApiClient {
     } finally {
       if (client == null) httpClient.close();
     }
+  }
+
+  /// Loads the server's Firebase client configuration. The values are served at
+  /// runtime, so the app build carries no google-services.json.
+  Future<PushConfig> pushConfig() async {
+    final data = await _send(
+      'GET',
+      '/push/config',
+      route: '/push/config',
+    );
+    return PushConfig.fromJson(asMap(data['data']));
+  }
+
+  /// Registers (or refreshes) this device's FCM token with the server.
+  Future<void> registerDevice({
+    required String token,
+    required String platform,
+    required String deviceName,
+    required String appVersion,
+  }) async {
+    await _send(
+      'POST',
+      '/push/devices',
+      body: {
+        'token': token,
+        'platform': platform,
+        'device_name': deviceName,
+        'app_version': appVersion,
+      },
+      route: '/push/devices',
+    );
+  }
+
+  /// Removes this device's token, so it stops receiving notifications.
+  Future<void> unregisterDevice(String token) async {
+    await _send(
+      'DELETE',
+      '/push/devices',
+      body: {'token': token},
+      route: '/push/devices',
+    );
   }
 
   Future<UserProfile> me() async {

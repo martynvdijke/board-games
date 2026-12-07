@@ -18,6 +18,7 @@ import (
 	"boardgames/internal/config"
 	"boardgames/internal/loans"
 	"boardgames/internal/plays"
+	"boardgames/internal/push"
 	"boardgames/internal/trmnl"
 	"boardgames/internal/venues"
 	"boardgames/internal/yearreview"
@@ -35,6 +36,8 @@ type Handler struct {
 	Images         *trmnl.ImageService
 	YearReview     *yearreview.Store
 	Venues         *venues.Repo
+	Push           *push.Store
+	PushNotifier   *push.Notifier
 	SetupMediaDir  string
 	DB             *sql.DB
 	MetricsHandler http.Handler
@@ -191,6 +194,15 @@ type SettingsData struct {
 	IsAdmin            bool
 	BGGTokenConfigured bool
 	BGGTokenSource     string
+	// Push (FCM) administration, shown only to admins.
+	PushEnabled           bool
+	PushProjectID         string
+	PushAPIKey            string
+	PushAppID             string
+	PushSenderID          string
+	PushServiceAccountSet bool
+	PushDeviceCount       int
+	PushUsable            bool
 }
 
 // YearData is the recap page model, shared by the private page, the publish
@@ -260,6 +272,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /settings/bgg", h.requireUser(h.saveBGG))
 	mux.HandleFunc("POST /settings/bgg-token", h.requireUser(h.saveBGGToken))
 	mux.HandleFunc("POST /settings/bgg-token/remove", h.requireUser(h.removeBGGToken))
+	mux.HandleFunc("POST /settings/push", h.requireUser(h.savePush))
+	mux.HandleFunc("POST /settings/push/test", h.requireUser(h.sendPushTest))
 	mux.HandleFunc("POST /settings/sync", h.requireUser(h.startSync))
 	mux.HandleFunc("GET /settings/sync/status", h.requireUser(h.syncStatus))
 	mux.HandleFunc("POST /settings/theme", h.requireUser(h.saveTheme))

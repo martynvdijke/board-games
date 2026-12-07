@@ -9,6 +9,7 @@ import '../api/api_client.dart';
 import '../api/api_exception.dart';
 import '../api/models.dart';
 import '../auth/auth_controller.dart';
+import '../notifications/notification_providers.dart';
 import '../providers.dart';
 import '../telemetry/telemetry.dart';
 import '../theme/theme_controller.dart';
@@ -193,6 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final profile = ref.watch(authProfileProvider);
     final auth = ref.watch(authControllerProvider);
     final mode = ref.watch(themeControllerProvider);
+    final push = ref.watch(pushControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     final run = _run;
     return Scaffold(
@@ -396,6 +398,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 24),
+            if (push.available) ...[
+              const SectionHeader(title: 'Notifications'),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Alerts on this phone',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        if (push.busy)
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          Switch(
+                            value: push.enabled,
+                            onChanged: (value) => ref
+                                .read(pushControllerProvider.notifier)
+                                .setEnabled(value),
+                          ),
+                      ],
+                    ),
+                    Text(
+                      'A nudge when a play is logged, a sync finishes, or a '
+                      'loan comes due. Uses Firebase Cloud Messaging.',
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    if (push.error.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        push.error,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.error),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             const SectionHeader(title: 'Connection'),
             const SizedBox(height: 10),

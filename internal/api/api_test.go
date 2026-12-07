@@ -18,6 +18,7 @@ import (
 	"boardgames/internal/db"
 	"boardgames/internal/loans"
 	"boardgames/internal/plays"
+	"boardgames/internal/push"
 	"boardgames/internal/trmnl"
 )
 
@@ -63,8 +64,10 @@ func setupAPI(t *testing.T) *fixture {
 	full, _, _ := manager.CreateToken(ctx, user.ID, "full", []string{"read", "write", "trmnl"})
 	games := collection.NewRepo(database)
 	playRepo := plays.NewRepo(database)
+	pushStore := push.NewStore(database, cfg.SessionSecret)
 	handler := NewHandler(cfg, manager, account.New(database), games, playRepo, loans.New(database), nil,
-		trmnl.NewService(database, games, playRepo, cfg), database)
+		trmnl.NewService(database, games, playRepo, cfg), database,
+		pushStore, push.NewNotifier(pushStore))
 	return &fixture{handler: handler, db: database, user: user, read: read, write: write, full: full, gameID: gameID}
 }
 

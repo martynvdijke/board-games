@@ -349,6 +349,11 @@ func (r *Repo) Remind(ctx context.Context, n notify.Notifier, interval time.Dura
 	if n == nil {
 		return 0, nil
 	}
+	// A notifier chain whose only channel is switched off must not stamp loans
+	// as reminded; nothing was sent.
+	if a, ok := n.(notify.Availability); ok && !a.Available(ctx) {
+		return 0, nil
+	}
 	now := time.Now()
 	due, err := r.DueForReminder(ctx, now, interval)
 	if err != nil {

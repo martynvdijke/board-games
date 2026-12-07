@@ -26,6 +26,7 @@ import (
 	"boardgames/internal/loans"
 	"boardgames/internal/observability"
 	"boardgames/internal/plays"
+	"boardgames/internal/push"
 	"boardgames/internal/trmnl"
 	"boardgames/internal/venues"
 )
@@ -43,26 +44,32 @@ type Handler struct {
 	Sync    *collection.SyncService
 	TRMNL   *trmnl.Service
 	Venues  *venues.Repo
-	DB      *sql.DB
+	Push    *push.Store
+	// PushNotifier delivers to every registered device; it is separate from the
+	// notify chain so an admin test send reports its counts.
+	PushNotifier *push.Notifier
+	DB           *sql.DB
 }
 
 // NewHandler assembles an API handler from its dependencies. cmd/server and
 // the tests both build the handler here, so a dependency cannot be wired into
 // one composition path and silently left nil in the other.
-func NewHandler(cfg *config.Config, authManager *auth.Manager, accountService *account.Service, games *collection.Repo, playRepo *plays.Repo, loanRepo *loans.Repo, syncService *collection.SyncService, trmnlService *trmnl.Service, database *sql.DB) *Handler {
+func NewHandler(cfg *config.Config, authManager *auth.Manager, accountService *account.Service, games *collection.Repo, playRepo *plays.Repo, loanRepo *loans.Repo, syncService *collection.SyncService, trmnlService *trmnl.Service, database *sql.DB, pushStore *push.Store, pushNotifier *push.Notifier) *Handler {
 	venueRepo := venues.NewRepo(database)
 	playRepo.SetVenueResolver(venueRepo)
 	return &Handler{
-		Config:  cfg,
-		Auth:    authManager,
-		Account: accountService,
-		Games:   games,
-		Plays:   playRepo,
-		Loans:   loanRepo,
-		Sync:    syncService,
-		TRMNL:   trmnlService,
-		Venues:  venueRepo,
-		DB:      database,
+		Config:       cfg,
+		Auth:         authManager,
+		Account:      accountService,
+		Games:        games,
+		Plays:        playRepo,
+		Loans:        loanRepo,
+		Sync:         syncService,
+		TRMNL:        trmnlService,
+		Venues:       venueRepo,
+		Push:         pushStore,
+		PushNotifier: pushNotifier,
+		DB:           database,
 	}
 }
 
@@ -78,6 +85,10 @@ func (h *Handler) Routes() http.Handler {
 	// endpoint URL and feature flags; the endpoint itself must be reachable
 	// without a token, so this leaks no credential.
 	mux.Handle("GET /v1/otel-settings", h.rateLimit(http.HandlerFunc(h.otelSettings)))
+	// Push configuration is public for the same reason as auth/config: the
+	// Firebase values are shipped in the app anyway, and a fresh install needs
+	// them before it holds a token.
+	mux.Handle("GET /v1/push/config", h.rateLimit(http.HandlerFunc(h.handlePushConfig)))
 
 	v1 := http.NewServeMux()
 	v1.Handle("GET /me", auth.RequireScope("read", http.HandlerFunc(h.me)))
@@ -101,6 +112,9 @@ func (h *Handler) Routes() http.Handler {
 	v1.Handle("GET /sync", auth.RequireScope("read", http.HandlerFunc(h.syncStatus)))
 	v1.Handle("POST /sync", auth.RequireScope("write", http.HandlerFunc(h.startSync)))
 	v1.Handle("GET /trmnl", auth.RequireScope("trmnl", http.HandlerFunc(h.trmnlFeed)))
+	v1.Handle("POST /push/devices", auth.RequireScope("write", http.HandlerFunc(h.handleUpsertPushDevice)))
+	v1.Handle("DELETE /push/devices", auth.RequireScope("write", http.HandlerFunc(h.handleDeletePushDevice)))
+	v1.Handle("POST /push/test", auth.RequireScope("write", http.HandlerFunc(h.handlePushTest)))
 	v1.HandleFunc("/", h.notFound)
 
 	protected := h.Auth.AuthenticateBearer(h.rateLimit(v1))

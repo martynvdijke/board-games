@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The channel FCM posts to when a message carries no channel of its own.
+         MainActivity creates it at startup; the manifest points FCM at it. -->
+    <string name="default_notification_channel_id" translatable="false">shelf_default</string>
+    <string name="default_notification_channel_name">Shelf alerts</string>
+    <string name="default_notification_channel_description">Plays, sync results and loan reminders.</string>
+</resources>

@@ -26,6 +26,7 @@ import (
 	"boardgames/internal/notify"
 	"boardgames/internal/observability"
 	"boardgames/internal/plays"
+	"boardgames/internal/push"
 	"boardgames/internal/trmnl"
 	"boardgames/internal/venues"
 	"boardgames/internal/web"
@@ -77,10 +78,13 @@ func run() error {
 	playRepo := plays.NewRepo(database)
 	venueRepo := venues.NewRepo(database)
 	playRepo.SetVenueResolver(venueRepo)
-	var notifier notify.Notifier
+	pushStore := push.NewStore(database, cfg.SessionSecret)
+	pushNotifier := push.NewNotifier(pushStore)
+	channels := notify.Fanout{pushNotifier}
 	if telegram := notify.NewTelegram(cfg.TelegramBotToken, cfg.TelegramChatID); telegram != nil {
-		notifier = telegram
+		channels = append(channels, telegram)
 	}
+	var notifier notify.Notifier = channels
 	playRepo.SetNotifier(notifier)
 	loanRepo := loans.New(database)
 	loanRepo.SetIdleDays(cfg.LoanIdleReminderDays)
@@ -106,9 +110,11 @@ func run() error {
 
 	webHandler := &web.Handler{
 		Config: cfg, Auth: authManager, Account: accountService, Games: games, Plays: playRepo, Loans: loanRepo, Sync: syncService,
-		TRMNL: trmnlService, Images: images, YearReview: yearreview.NewStore(database), Venues: venueRepo, SetupMediaDir: setupMediaDir, DB: database, MetricsHandler: providers.MetricsHandler(),
+		TRMNL: trmnlService, Images: images, YearReview: yearreview.NewStore(database), Venues: venueRepo,
+		Push: pushStore, PushNotifier: pushNotifier,
+		SetupMediaDir: setupMediaDir, DB: database, MetricsHandler: providers.MetricsHandler(),
 	}
-	apiHandler := api.NewHandler(cfg, authManager, accountService, games, playRepo, loanRepo, syncService, trmnlService, database)
+	apiHandler := api.NewHandler(cfg, authManager, accountService, games, playRepo, loanRepo, syncService, trmnlService, database, pushStore, pushNotifier)
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", apiHandler.Routes()))
