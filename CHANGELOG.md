@@ -1,3 +1,10 @@
+## [1.14.4](https://github.com/martynvdijke/board-games/compare/v1.14.3...v1.14.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **auth:** keep login across restarts and offline starts ([ff18339](https://github.com/martynvdijke/board-games/commit/ff18339bc8befe906531625ab397fd379f1841e1))
+
 ## [1.14.3](https://github.com/martynvdijke/board-games/compare/v1.14.2...v1.14.3) (2026-12-09)
 
 ## [1.14.2](https://github.com/martynvdijke/board-games/compare/v1.14.1...v1.14.2) (2026-12-08)
