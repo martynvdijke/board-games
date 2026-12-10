@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/api_client.dart';
@@ -10,7 +12,13 @@ final authProfileProvider = Provider<UserProfile?>(
 
 final apiClientProvider = Provider<ApiClient>((ref) {
   final auth = ref.watch(authControllerProvider);
-  final client = ApiClient(serverUrl: auth.serverUrl, token: auth.token);
+  final client = ApiClient(
+    serverUrl: auth.serverUrl,
+    token: auth.token,
+    onUnauthorized: () {
+      unawaited(ref.read(authControllerProvider.notifier).handleUnauthorized());
+    },
+  );
   ref.onDispose(client.close);
   return client;
 });

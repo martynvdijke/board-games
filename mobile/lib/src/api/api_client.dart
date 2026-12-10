@@ -36,12 +36,17 @@ class ApiClient {
     required String serverUrl,
     required this.token,
     http.Client? client,
+    this.onUnauthorized,
   }) : baseUrl = normalizeServerUrl(serverUrl),
        _client = client ?? http.Client();
 
   final String baseUrl;
   final String token;
   final http.Client _client;
+
+  /// Fired once per 401 response so a revoked token signs the session out from
+  /// anywhere in the app instead of surfacing an error per screen.
+  final void Function()? onUnauthorized;
 
   static String normalizeServerUrl(String raw) {
     var value = raw.trim();
@@ -120,11 +125,7 @@ class ApiClient {
   /// Loads the server's Firebase client configuration. The values are served at
   /// runtime, so the app build carries no google-services.json.
   Future<PushConfig> pushConfig() async {
-    final data = await _send(
-      'GET',
-      '/push/config',
-      route: '/push/config',
-    );
+    final data = await _send('GET', '/push/config', route: '/push/config');
     return PushConfig.fromJson(asMap(data['data']));
   }
 
@@ -279,6 +280,7 @@ class ApiClient {
       final response = await http.Response.fromStream(streamed);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final error = asMap(_decode(response.body)['error']);
+        if (response.statusCode == 401) onUnauthorized?.call();
         throw ApiException(
           stringOf(
             error,
@@ -365,6 +367,7 @@ class ApiClient {
         for (final entry in asMap(error['fields']).entries) {
           fields[entry.key] = entry.value.toString();
         }
+        if (response.statusCode == 401) onUnauthorized?.call();
         throw ApiException(
           stringOf(error, 'message', 'That request could not be completed.'),
           statusCode: response.statusCode,

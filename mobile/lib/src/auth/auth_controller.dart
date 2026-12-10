@@ -18,6 +18,7 @@ class AuthState {
     this.serverUrl = defaultServerUrl,
     this.token = '',
     this.error = '',
+    this.offline = false,
   });
 
   final AuthStatus status;
@@ -26,12 +27,18 @@ class AuthState {
   final String token;
   final String error;
 
+  /// True when the stored token could not be validated yet because the server
+  /// was unreachable. The session stays signed in and is revalidated in the
+  /// background.
+  final bool offline;
+
   AuthState copyWith({
     AuthStatus? status,
     UserProfile? profile,
     String? serverUrl,
     String? token,
     String? error,
+    bool? offline,
   }) {
     return AuthState(
       status: status ?? this.status,
@@ -39,6 +46,7 @@ class AuthState {
       serverUrl: serverUrl ?? this.serverUrl,
       token: token ?? this.token,
       error: error ?? this.error,
+      offline: offline ?? this.offline,
     );
   }
 }
@@ -50,13 +58,23 @@ final authControllerProvider = NotifierProvider<AuthController, AuthState>(
 );
 
 class AuthController extends Notifier<AuthState> {
+  Timer? _revalidateTimer;
+  bool _revalidating = false;
+  bool _expiring = false;
+
   @override
   AuthState build() {
+    ref.onDispose(() => _revalidateTimer?.cancel());
     scheduleMicrotask(_restore);
     return const AuthState(status: AuthStatus.loading);
   }
 
   AuthStorage get _storage => ref.read(authStorageProvider);
+
+  /// A token is only ever discarded when the server actively rejects it.
+  /// Transport failures (offline, timeout, 5xx) leave the session intact.
+  static bool _rejected(ApiException error) =>
+      error.statusCode == 401 || error.statusCode == 403;
 
   Future<void> _restore() async {
     final server = await _storage.readServer();
@@ -78,7 +96,7 @@ class AuthController extends Notifier<AuthState> {
         token: token,
       );
     } on ApiException catch (error) {
-      if (error.statusCode == 401 || error.statusCode == 403) {
+      if (_rejected(error)) {
         await _storage.clear();
         state = AuthState(
           status: AuthStatus.unauthenticated,
@@ -86,14 +104,92 @@ class AuthController extends Notifier<AuthState> {
           error: 'That token is no longer valid. Sign in again with a fresh token.',
         );
       } else {
-        state = AuthState(
-          status: AuthStatus.unauthenticated,
-          serverUrl: server,
-          error: error.message,
+        _staySignedInOffline(
+          server: server,
+          token: token,
+          message: error.message,
         );
       }
+    } catch (_) {
+      _staySignedInOffline(server: server, token: token);
     } finally {
       client.close();
+    }
+  }
+
+  /// Keeps a valid-but-unverified token, so an unreachable server never sends
+  /// the user back to onboarding. Validation is retried in the background.
+  void _staySignedInOffline({
+    required String server,
+    required String token,
+    String message = '',
+    Duration delay = const Duration(seconds: 5),
+  }) {
+    state = AuthState(
+      status: AuthStatus.authenticated,
+      serverUrl: ApiClient.normalizeServerUrl(server),
+      token: token,
+      error: message,
+      offline: true,
+    );
+    _scheduleRevalidate(delay);
+  }
+
+  void _scheduleRevalidate(Duration delay) {
+    _revalidateTimer?.cancel();
+    _revalidateTimer = Timer(delay, _revalidate);
+  }
+
+  Future<void> _revalidate() async {
+    if (_revalidating) return;
+    if (state.status != AuthStatus.authenticated || !state.offline) return;
+    final server = state.serverUrl;
+    final token = state.token;
+    if (server.isEmpty || token.isEmpty) return;
+    _revalidating = true;
+    final client = ApiClient(serverUrl: server, token: token);
+    try {
+      final profile = await client.me();
+      if (state.status != AuthStatus.authenticated || state.token != token) {
+        return;
+      }
+      state = state.copyWith(profile: profile, offline: false, error: '');
+    } on ApiException catch (error) {
+      if (_rejected(error)) {
+        await _handleUnauthorized();
+        return;
+      }
+      if (state.status == AuthStatus.authenticated && state.token == token) {
+        _scheduleRevalidate(const Duration(seconds: 30));
+      }
+    } catch (_) {
+      if (state.status == AuthStatus.authenticated && state.token == token) {
+        _scheduleRevalidate(const Duration(seconds: 30));
+      }
+    } finally {
+      _revalidating = false;
+      client.close();
+    }
+  }
+
+  /// Central sign-out for a revoked token. Called by [ApiClient] whenever any
+  /// request answers 401, so one expiry produces one sign-out instead of a
+  /// separate error on every screen.
+  Future<void> handleUnauthorized() => _handleUnauthorized();
+
+  Future<void> _handleUnauthorized() async {
+    if (_expiring || state.status != AuthStatus.authenticated) return;
+    _expiring = true;
+    _revalidateTimer?.cancel();
+    try {
+      await _storage.clear();
+      state = const AuthState(
+        status: AuthStatus.unauthenticated,
+        serverUrl: defaultServerUrl,
+        error: 'Your session expired. Sign in again with a fresh token.',
+      );
+    } finally {
+      _expiring = false;
     }
   }
 
@@ -104,6 +200,7 @@ class AuthController extends Notifier<AuthState> {
   }) async {
     final server = ApiClient.normalizeServerUrl(rawServer);
     final token = rawToken.trim();
+    _revalidateTimer?.cancel();
     if (server.isEmpty || token.isEmpty) {
       state = state.copyWith(
         error: 'Enter your shelf address and a personal API token.',
@@ -191,6 +288,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> signOut() async {
+    _revalidateTimer?.cancel();
     await _storage.clear();
     state = const AuthState(
       status: AuthStatus.unauthenticated,
@@ -207,6 +305,7 @@ class AuthController extends Notifier<AuthState> {
     } finally {
       client.close();
     }
+    _revalidateTimer?.cancel();
     await _storage.clear();
     state = const AuthState(
       status: AuthStatus.unauthenticated,
