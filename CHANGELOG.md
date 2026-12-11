@@ -1,3 +1,10 @@
+## [1.14.5](https://github.com/martynvdijke/board-games/compare/v1.14.4...v1.14.5) (2026-12-11)
+
+
+### Bug Fixes
+
+* **play-store:** fail the release when the Play upload fails ([a13e493](https://github.com/martynvdijke/board-games/commit/a13e493bfa2d41f3104dffe341bd22624a7d2baf))
+
 ## [1.14.4](https://github.com/martynvdijke/board-games/compare/v1.14.3...v1.14.4) (2026-12-10)
 
 
