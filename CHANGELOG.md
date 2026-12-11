@@ -1,3 +1,10 @@
+## [1.14.6](https://github.com/martynvdijke/board-games/compare/v1.14.5...v1.14.6) (2026-12-11)
+
+
+### Bug Fixes
+
+* **play-store:** use the tracks input and publish to the closed testing track ([e294716](https://github.com/martynvdijke/board-games/commit/e29471667fd38f418ff15171c1a9107a6cf7231a))
+
 ## [1.14.5](https://github.com/martynvdijke/board-games/compare/v1.14.4...v1.14.5) (2026-12-11)
 
 
