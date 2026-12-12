@@ -13,9 +13,8 @@ import '../notifications/notification_providers.dart';
 import '../providers.dart';
 import '../telemetry/telemetry.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/app_version_label.dart';
 import '../widgets/common.dart';
-
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -551,13 +550,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 28),
-            Center(
-              child: Text(
-                'The Shelf · Android $appVersion',
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-            ),
+            const AppVersionLabel(),
           ],
         ),
       ),
