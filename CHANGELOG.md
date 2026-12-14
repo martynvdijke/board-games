@@ -1,3 +1,10 @@
+## [1.15.2](https://github.com/martynvdijke/board-games/compare/v1.15.1...v1.15.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **trmnl:** cover grid, 2x2 stats and X sizing ([6f8c5b7](https://github.com/martynvdijke/board-games/commit/6f8c5b7866909a4402f452d6d6c0ec456ce539d7))
+
 ## [1.15.1](https://github.com/martynvdijke/board-games/compare/v1.15.0...v1.15.1) (2026-12-14)
 
 # [1.15.0](https://github.com/martynvdijke/board-games/compare/v1.14.7...v1.15.0) (2026-12-12)
