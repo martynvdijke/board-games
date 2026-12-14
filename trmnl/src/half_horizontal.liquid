@@ -1,43 +1,51 @@
-<div class="layout layout--col layout--stretch gap">
+<div class="layout layout--col gap">
 <div class="columns">
   <div class="column">
     {% if pick %}
     <div class="item">
       <div class="content">
-        <span class="label">Today's pick</span>
-        <span class="value value--large">{{ pick.name }}</span>
-        <span class="label">{{ pick.reason }}</span>
+        <span class="label lg:label--large">Today's pick</span>
+        <span class="value value--large lg:value--xlarge">{{ pick.name }}</span>
+        <span class="label lg:label--large">{{ pick.reason }}</span>
       </div>
       <div class="flex flex--row flex--wrap gap--small">
-        {% if pick.players != '' %}<span class="label">{{ pick.players }}</span>{% endif %}
-        {% if pick.playtime != '' %}<span class="label">{{ pick.playtime }}</span>{% endif %}
+        {% if pick.players != '' %}<span class="label lg:label--large">{{ pick.players }}</span>{% endif %}
+        {% if pick.playtime != '' %}<span class="label lg:label--large">{{ pick.playtime }}</span>{% endif %}
       </div>
     </div>
     {% else %}
     <div class="item">
       <div class="content">
-        <span class="value value--medium">No pick today</span>
+        <span class="value">No pick today</span>
       </div>
     </div>
     {% endif %}
   </div>
   <div class="column">
-    <div class="item">
-      <div class="content">
-        <span class="label">Owned</span>
-        <span class="value value--medium">{{ stats.owned }}</span>
+    <div class="grid grid--cols-2 gap">
+      <div class="item">
+        <div class="content">
+          <span class="label lg:label--large">Owned</span>
+          <span class="value lg:value--xlarge">{{ stats.owned }}</span>
+        </div>
       </div>
-    </div>
-    <div class="item">
-      <div class="content">
-        <span class="label">Unplayed</span>
-        <span class="value value--medium">{{ stats.unplayed }}</span>
+      <div class="item">
+        <div class="content">
+          <span class="label lg:label--large">Unplayed</span>
+          <span class="value lg:value--xlarge">{{ stats.unplayed }}</span>
+        </div>
       </div>
-    </div>
-    <div class="item">
-      <div class="content">
-        <span class="label">Plays this year</span>
-        <span class="value value--medium">{{ stats.plays_this_year }}</span>
+      <div class="item">
+        <div class="content">
+          <span class="label lg:label--large">Plays this year</span>
+          <span class="value lg:value--xlarge">{{ stats.plays_this_year }}</span>
+        </div>
+      </div>
+      <div class="item">
+        <div class="content">
+          <span class="label lg:label--large">Total plays</span>
+          <span class="value lg:value--xlarge">{{ stats.total_plays }}</span>
+        </div>
       </div>
     </div>
   </div>

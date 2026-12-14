@@ -2,13 +2,18 @@
   <div class="grid grid--cols-1">
     <div class="item">
       <div class="content">
-        <span class="value value--medium">{{ stats.unplayed }}</span>
-        <span class="label">unplayed games</span>
+        <span class="value value--xlarge lg:value--xxlarge">{{ stats.unplayed }}</span>
+        <span class="label lg:label--large">unplayed games</span>
       </div>
     </div>
     <div class="item">
       <div class="content">
-        <span class="label">{{ stats.owned }} owned · {{ stats.total_plays }} plays</span>
+        <span class="label lg:label--large">{{ stats.owned }} owned · {{ stats.total_plays }} plays</span>
+      </div>
+    </div>
+    <div class="item hidden lg:flex">
+      <div class="content">
+        <span class="label lg:label--large">{% if pick %}{{ pick.name }} · {% endif %}plays this year {{ stats.plays_this_year }}</span>
       </div>
     </div>
   </div>
