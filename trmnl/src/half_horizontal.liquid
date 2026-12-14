@@ -5,13 +5,10 @@
     <div class="item">
       <div class="content">
         <span class="label lg:label--large">Today's pick</span>
-        <span class="value value--large lg:value--xlarge">{{ pick.name }}</span>
-        <span class="label lg:label--large">{{ pick.reason }}</span>
+        <span class="title title--large lg:title--xlarge" data-clamp="2">{{ pick.name }}</span>
+        <span class="label lg:label--large" data-clamp="1" data-clamp-lg="2">{{ pick.reason }}</span>
       </div>
-      <div class="flex flex--row flex--wrap gap--small">
-        {% if pick.players != '' %}<span class="label lg:label--large">{{ pick.players }}</span>{% endif %}
-        {% if pick.playtime != '' %}<span class="label lg:label--large">{{ pick.playtime }}</span>{% endif %}
-      </div>
+      <span class="label lg:label--large">{% if pick.players != '' %}{{ pick.players }}{% endif %}{% if pick.playtime != '' %} · {{ pick.playtime }}{% endif %}</span>
     </div>
     {% else %}
     <div class="item">

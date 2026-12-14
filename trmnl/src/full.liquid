@@ -12,7 +12,7 @@
         <img class="image image--contain image-dither w--full h--full" src="{{ pick.cover_url }}" />
       </div>
       <div class="col col--span-2 flex flex--col flex--left gap">
-        <div class="content">
+        <div class="flex flex--col flex--left gap--xsmall">
           <span class="value lg:value--xxlarge">{{ pick.name }}</span>
           <span class="label lg:label--large">{{ pick.reason }}</span>
           <span class="label lg:label--large">{% if pick.year != 0 %}{{ pick.year }}{% endif %}{% if pick.players != '' %} · {{ pick.players }}{% endif %}{% if pick.playtime != '' %} · {{ pick.playtime }}{% endif %}{% if pick.rating != '' %} · Rated {{ pick.rating }}{% endif %}</span>
