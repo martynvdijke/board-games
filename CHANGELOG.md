@@ -1,3 +1,10 @@
+## [1.15.3](https://github.com/martynvdijke/board-games/compare/v1.15.2...v1.15.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **trmnl:** portrait status size / half_horizontal title and meta ([878f4e6](https://github.com/martynvdijke/board-games/commit/878f4e666a47946e1cd48e252004eaa00e4d70fb))
+
 ## [1.15.2](https://github.com/martynvdijke/board-games/compare/v1.15.1...v1.15.2) (2026-12-14)
 
 
