@@ -172,6 +172,10 @@ class ApiClient {
     int offset = 0,
     int players = 0,
     int maxPlaytime = 0,
+    double minWeight = 0,
+    double maxWeight = 0,
+    String category = '',
+    String mechanic = '',
   }) async {
     final params = <String, String>{
       'limit': '$limit',
@@ -181,6 +185,10 @@ class ApiClient {
       if (status.isNotEmpty) 'status': status,
       if (players > 0) 'players': '$players',
       if (maxPlaytime > 0) 'max_playtime': '$maxPlaytime',
+      if (minWeight > 0) 'min_weight': minWeight.toStringAsFixed(1),
+      if (maxWeight > 0) 'max_weight': maxWeight.toStringAsFixed(1),
+      if (category.trim().isNotEmpty) 'category': category.trim(),
+      if (mechanic.trim().isNotEmpty) 'mechanic': mechanic.trim(),
     };
     final data = await _send('GET', '/games', query: params, route: '/games');
     final pagination = asMap(data['pagination']);

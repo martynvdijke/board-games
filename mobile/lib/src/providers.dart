@@ -34,6 +34,12 @@ final gamesProvider = FutureProvider.autoDispose.family<GamesPage, GameQuery>((
         status: query.status,
         sort: query.sort,
         limit: 60,
+        players: query.players,
+        maxPlaytime: query.maxPlaytime,
+        minWeight: query.minWeight,
+        maxWeight: query.maxWeight,
+        category: query.category,
+        mechanic: query.mechanic,
       );
 });
 
@@ -65,20 +71,65 @@ final syncProvider = FutureProvider.autoDispose<SyncRun?>((ref) async {
 });
 
 class GameQuery {
-  const GameQuery({this.search = '', this.status = '', this.sort = 'name'});
+  const GameQuery({
+    this.search = '',
+    this.status = '',
+    this.sort = 'name',
+    this.players = 0,
+    this.maxPlaytime = 0,
+    this.minWeight = 0,
+    this.maxWeight = 0,
+    this.category = '',
+    this.mechanic = '',
+  });
+
   final String search;
   final String status;
   final String sort;
+  final int players;
+  final int maxPlaytime;
+  final double minWeight;
+  final double maxWeight;
+  final String category;
+  final String mechanic;
+
+  int get filterCount => [
+    players > 0,
+    maxPlaytime > 0,
+    minWeight > 0,
+    maxWeight > 0,
+    category.trim().isNotEmpty,
+    mechanic.trim().isNotEmpty,
+  ].where((active) => active).length;
+
+  bool get hasFilters =>
+      search.trim().isNotEmpty || status.isNotEmpty || filterCount > 0;
 
   @override
   bool operator ==(Object other) =>
       other is GameQuery &&
       other.search == search &&
       other.status == status &&
-      other.sort == sort;
+      other.sort == sort &&
+      other.players == players &&
+      other.maxPlaytime == maxPlaytime &&
+      other.minWeight == minWeight &&
+      other.maxWeight == maxWeight &&
+      other.category == category &&
+      other.mechanic == mechanic;
 
   @override
-  int get hashCode => Object.hash(search, status, sort);
+  int get hashCode => Object.hash(
+    search,
+    status,
+    sort,
+    players,
+    maxPlaytime,
+    minWeight,
+    maxWeight,
+    category,
+    mechanic,
+  );
 }
 
 class PlayQuery {

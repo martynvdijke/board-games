@@ -43,8 +43,14 @@ void main() {
     final page = await client.games(
       query: 'wing',
       status: 'unplayed',
-      sort: 'rating',
+      sort: 'cost_play',
       limit: 25,
+      players: 4,
+      maxPlaytime: 90,
+      minWeight: 2.0,
+      maxWeight: 3.5,
+      category: 'Strategy Games',
+      mechanic: 'Dice Rolling',
     );
 
     expect(page.items.single.name, 'Wingspan');
@@ -57,8 +63,14 @@ void main() {
     expect(captured.url.path, '/api/v1/games');
     expect(captured.url.queryParameters['q'], 'wing');
     expect(captured.url.queryParameters['status'], 'unplayed');
-    expect(captured.url.queryParameters['sort'], 'rating');
+    expect(captured.url.queryParameters['sort'], 'cost_play');
     expect(captured.url.queryParameters['limit'], '25');
+    expect(captured.url.queryParameters['players'], '4');
+    expect(captured.url.queryParameters['max_playtime'], '90');
+    expect(captured.url.queryParameters['min_weight'], '2.0');
+    expect(captured.url.queryParameters['max_weight'], '3.5');
+    expect(captured.url.queryParameters['category'], 'Strategy Games');
+    expect(captured.url.queryParameters['mechanic'], 'Dice Rolling');
   });
 
   test('error envelope becomes a typed exception', () async {

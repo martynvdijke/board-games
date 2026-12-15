@@ -113,6 +113,21 @@ svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-wi
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 :focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; border-radius: 3px; }
+.skip-link {
+  position: fixed;
+  top: -4rem;
+  left: 1rem;
+  z-index: 200;
+  padding: .65rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--bg);
+  font-size: .85rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+}
+.skip-link:focus { top: .75rem; }
+#main:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
@@ -846,6 +861,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .sync-pill[data-state="running"] { background: var(--brass-soft); color: var(--brass-ink); }
 .sync-pill[data-state="success"] { background: var(--primary-soft); color: var(--primary); }
 .sync-pill[data-state="failed"], .sync-pill[data-state="partial"] { background: var(--danger-soft); color: var(--danger); }
+.sync-pill[data-state="retrying"] { background: var(--brass-soft); color: var(--brass-ink); }
 .sync-detail { font-size: .78rem; color: var(--muted); margin: 0 0 .8rem; }
 .sync-actions { display: flex; align-items: center; gap: 1rem; }
 .sync-actions form { display: inline; }

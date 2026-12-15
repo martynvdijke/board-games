@@ -68,10 +68,10 @@
       <button type="button" class="search-clear" data-search-clear aria-label="Clear search" hidden><svg><use href="#i-close"/></svg></button>
     </label>
     <div class="filter-chips" role="group" aria-label="Shelf status">
-      <button type="submit" name="status" value="" class="chip {{if eq $d.Filters.Status ""}}is-active{{end}}">All</button>
-      <button type="submit" name="status" value="unplayed" class="chip {{if eq $d.Filters.Status "unplayed"}}is-active{{end}}">Unplayed</button>
-      <button type="submit" name="status" value="wishlist" class="chip {{if eq $d.Filters.Status "wishlist"}}is-active{{end}}">Wishlist</button>
-      <button type="submit" name="status" value="favorite" class="chip {{if eq $d.Filters.Status "favorite"}}is-active{{end}}">Favourites</button>
+      <button type="submit" name="status" value="" class="chip {{if eq $d.Filters.Status ""}}is-active{{end}}" aria-pressed="{{if eq $d.Filters.Status ""}}true{{else}}false{{end}}">All</button>
+      <button type="submit" name="status" value="unplayed" class="chip {{if eq $d.Filters.Status "unplayed"}}is-active{{end}}" aria-pressed="{{if eq $d.Filters.Status "unplayed"}}true{{else}}false{{end}}">Unplayed</button>
+      <button type="submit" name="status" value="wishlist" class="chip {{if eq $d.Filters.Status "wishlist"}}is-active{{end}}" aria-pressed="{{if eq $d.Filters.Status "wishlist"}}true{{else}}false{{end}}">Wishlist</button>
+      <button type="submit" name="status" value="favorite" class="chip {{if eq $d.Filters.Status "favorite"}}is-active{{end}}" aria-pressed="{{if eq $d.Filters.Status "favorite"}}true{{else}}false{{end}}">Favourites</button>
     </div>
     <label class="select-field">
       <span class="sr-only">Sort</span>
@@ -105,7 +105,8 @@
     </div>
   </form>
 
-  <div id="shelf-results" aria-live="polite" aria-busy="false">
+  <p class="sr-only" role="status" id="result-count">{{$d.Total}} {{if eq $d.Total 1}}game{{else}}games{{end}}{{if $d.Filters.HasFilters}} matching{{end}}</p>
+  <div id="shelf-results" aria-busy="false">
     {{template "shelf_results" $d}}
   </div>
 </section>

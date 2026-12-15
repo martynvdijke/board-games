@@ -26,6 +26,7 @@
   {{if and .UmamiURL .UmamiWebsiteID (not .AnalyticsOptOut)}}<script defer src="{{.UmamiURL}}/script.js" data-website-id="{{.UmamiWebsiteID}}"></script>{{end}}
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to main content</a>
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
     <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M4 4.5h4v15H4zM10 4.5h4v15h-4zM16.2 5.4l3.8-1 3.1 14.6-3.9 1z"/></symbol>
     <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></symbol>
@@ -78,7 +79,7 @@
   </header>
   {{end}}
 
-  <main class="{{if .User}}page-shell{{else}}page-shell page-shell--bare{{end}}" id="main">
+  <main class="{{if .User}}page-shell{{else}}page-shell page-shell--bare{{end}}" id="main" tabindex="-1">
     {{template "content" .}}
   </main>
 

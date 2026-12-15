@@ -147,12 +147,28 @@ function initFilters(): void {
 
   let controller: AbortController | undefined
   let desired = 0
+  const statusChips = Array.from(searchForm.querySelectorAll<HTMLButtonElement>('button[name="status"]'))
+  let activeStatus = statusChips.find((chip) => chip.classList.contains('is-active'))?.value ?? ''
+
+  function syncStatusChips(): void {
+    for (const chip of statusChips) {
+      const active = chip.value === activeStatus
+      chip.classList.toggle('is-active', active)
+      chip.setAttribute('aria-pressed', String(active))
+    }
+  }
 
   async function load(submitter?: HTMLElement | null): Promise<void> {
     const request = ++desired
     controller?.abort()
     controller = new AbortController()
-    const query = shelfQuery(searchForm, submitter)
+    if (submitter instanceof HTMLButtonElement && submitter.name === 'status') {
+      activeStatus = submitter.value
+    }
+    const params = new URLSearchParams(shelfQuery(searchForm, submitter))
+    if (!params.has('status') && activeStatus) params.set('status', activeStatus)
+    params.sort()
+    const query = params.toString()
     const url = `/partials/games${query ? `?${query}` : ''}`
     resultPane.setAttribute('aria-busy', 'true')
     try {
@@ -165,8 +181,10 @@ function initFilters(): void {
       if (request !== desired) return
       resultPane.innerHTML = html
       history.replaceState(null, '', `/${query ? `?${query}` : ''}`)
-      const count = resultPane.querySelector('#result-count')?.textContent ?? ''
-      resultPane.setAttribute('data-announcement', count)
+      syncStatusChips()
+      const count = resultPane.querySelector('[data-result-count]')?.textContent?.trim() ?? ''
+      const announcement = document.querySelector<HTMLElement>('#result-count')
+      if (announcement && announcement.textContent !== count) announcement.textContent = count
     } catch (error) {
       if ((error as DOMException).name === 'AbortError') return
       window.location.assign(`/${query ? `?${query}` : ''}`)
@@ -332,7 +350,7 @@ function initSyncStatus(): void {
   const poll = async (): Promise<void> => {
     try {
       const response = await fetch('/settings/sync/status', { headers: { Accept: 'application/json' } })
-      if (!response.ok) return
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const status = (await response.json()) as SyncStatus
       if (pill) {
         pill.textContent = status.status
@@ -355,6 +373,11 @@ function initSyncStatus(): void {
         window.setTimeout(() => window.location.reload(), 1200)
       }
     } catch {
+      if (pill) {
+        pill.textContent = 'Retrying'
+        pill.dataset.state = 'retrying'
+      }
+      if (detail) detail.textContent = 'Connection lost, retrying…'
       window.setTimeout(() => void poll(), 8000)
     }
   }

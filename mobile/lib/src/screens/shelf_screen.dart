@@ -26,6 +26,19 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
   String _status = '';
   String _sort = 'name';
   String _query = '';
+  _ShelfFilters _filters = const _ShelfFilters();
+
+  GameQuery _currentQuery() => GameQuery(
+    search: _query,
+    status: _status,
+    sort: _sort,
+    players: _filters.players,
+    maxPlaytime: _filters.maxPlaytime,
+    minWeight: _filters.minWeight,
+    maxWeight: _filters.maxWeight,
+    category: _filters.category,
+    mechanic: _filters.mechanic,
+  );
 
   @override
   void dispose() {
@@ -55,7 +68,7 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
   }
 
   Future<void> _refresh() async {
-    final query = GameQuery(search: _query, status: _status, sort: _sort);
+    final query = _currentQuery();
     try {
       ref.invalidate(gamesProvider(query));
       await ref.read(gamesProvider(query).future);
@@ -63,10 +76,21 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
     } catch (_) {}
   }
 
+  Future<void> _openFilters() async {
+    final result = await showModalBottomSheet<_ShelfFilters>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => _FilterSheet(initial: _filters),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _filters = result);
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final query = GameQuery(search: _query, status: _status, sort: _sort);
+    final query = _currentQuery();
     final games = ref.watch(gamesProvider(query));
     final stats = ref.watch(statsProvider(DateTime.now().year)).value;
     final profile = ref.watch(authProfileProvider);
@@ -138,33 +162,43 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                       const SizedBox(height: 10),
                       Row(
                         children: [
-                          Text(
-                            games.value == null
-                                ? 'Loading the shelf…'
-                                : '${games.value!.total} ${games.value!.total == 1 ? 'game' : 'games'}${_query.isNotEmpty || _status.isNotEmpty ? ' matching' : ''}',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          Expanded(
+                            child: Text(
+                              games.value == null
+                                  ? 'Loading the shelf…'
+                                  : '${games.value!.total} ${games.value!.total == 1 ? 'game' : 'games'}${query.hasFilters ? ' matching' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
                           ),
-                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: _openFilters,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: const Icon(Icons.tune, size: 17),
+                            label: Text(
+                              _filters.count > 0
+                                  ? 'Filters (${_filters.count})'
+                                  : 'Filters',
+                            ),
+                          ),
                           PopupMenuButton<String>(
                             initialValue: _sort,
                             tooltip: 'Sort games',
                             onSelected: (value) =>
                                 setState(() => _sort = value),
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'name', child: Text('A–Z')),
-                              PopupMenuItem(
-                                value: 'rating',
-                                child: Text('My rating'),
-                              ),
-                              PopupMenuItem(
-                                value: 'added',
-                                child: Text('Recently added'),
-                              ),
-                              PopupMenuItem(
-                                value: 'plays',
-                                child: Text('Most played'),
-                              ),
+                            itemBuilder: (_) => [
+                              for (final entry in _sortOptions.entries)
+                                PopupMenuItem(
+                                  value: entry.key,
+                                  child: Text(entry.value),
+                                ),
                             ],
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -193,21 +227,21 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
                     sliver: SliverToBoxAdapter(
                       child: EmptyState(
-                        title: _query.isNotEmpty || _status.isNotEmpty
+                        title: query.hasFilters
                             ? 'No games fit that combination'
                             : 'Nothing here yet',
-                        message: _query.isNotEmpty || _status.isNotEmpty
+                        message: query.hasFilters
                             ? 'Try loosening a filter, or clear the search and browse the whole shelf.'
                             : 'Sync your BoardGameGeek collection from the web, or log a game manually.',
                         icon: Icons.search_off,
-                        actionLabel: _query.isNotEmpty || _status.isNotEmpty
-                            ? 'Clear filters'
-                            : null,
+                        actionLabel: query.hasFilters ? 'Clear filters' : null,
                         onAction: () {
                           _search.clear();
                           setState(() {
                             _query = '';
                             _status = '';
+                            _sort = 'name';
+                            _filters = const _ShelfFilters();
                           });
                         },
                       ),
@@ -478,6 +512,248 @@ class _Stat extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+const _sortOptions = <String, String>{
+  'name': 'A–Z',
+  'added': 'Recently added',
+  'plays': 'Most played',
+  'rating': 'My rating',
+  'bgg_rating': 'BGG rating',
+  'weight': 'Lightest first',
+  'weight_desc': 'Heaviest first',
+  'cost_play': 'Cost per play',
+  'cost_hour': 'Cost per hour',
+  'year': 'Newest release',
+};
+
+class _ShelfFilters {
+  const _ShelfFilters({
+    this.players = 0,
+    this.maxPlaytime = 0,
+    this.minWeight = 0,
+    this.maxWeight = 0,
+    this.category = '',
+    this.mechanic = '',
+  });
+
+  final int players;
+  final int maxPlaytime;
+  final double minWeight;
+  final double maxWeight;
+  final String category;
+  final String mechanic;
+
+  int get count => [
+    players > 0,
+    maxPlaytime > 0,
+    minWeight > 0,
+    maxWeight > 0,
+    category.trim().isNotEmpty,
+    mechanic.trim().isNotEmpty,
+  ].where((active) => active).length;
+}
+
+class _FilterSheet extends StatefulWidget {
+  const _FilterSheet({required this.initial});
+
+  final _ShelfFilters initial;
+
+  @override
+  State<_FilterSheet> createState() => _FilterSheetState();
+}
+
+class _FilterSheetState extends State<_FilterSheet> {
+  late final TextEditingController _players;
+  late final TextEditingController _maxTime;
+  late final TextEditingController _minWeight;
+  late final TextEditingController _maxWeight;
+  late final TextEditingController _category;
+  late final TextEditingController _mechanic;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    _players = TextEditingController(
+      text: initial.players > 0 ? '${initial.players}' : '',
+    );
+    _maxTime = TextEditingController(
+      text: initial.maxPlaytime > 0 ? '${initial.maxPlaytime}' : '',
+    );
+    _minWeight = TextEditingController(
+      text: initial.minWeight > 0 ? initial.minWeight.toStringAsFixed(1) : '',
+    );
+    _maxWeight = TextEditingController(
+      text: initial.maxWeight > 0 ? initial.maxWeight.toStringAsFixed(1) : '',
+    );
+    _category = TextEditingController(text: initial.category);
+    _mechanic = TextEditingController(text: initial.mechanic);
+  }
+
+  @override
+  void dispose() {
+    _players.dispose();
+    _maxTime.dispose();
+    _minWeight.dispose();
+    _maxWeight.dispose();
+    _category.dispose();
+    _mechanic.dispose();
+    super.dispose();
+  }
+
+  int _parseInt(TextEditingController controller) =>
+      int.tryParse(controller.text.trim()) ?? 0;
+
+  double _parseWeight(TextEditingController controller) =>
+      double.tryParse(controller.text.trim().replaceAll(',', '.')) ?? 0;
+
+  int _boundedInt(int value, int min, int max) =>
+      value <= 0 ? 0 : value.clamp(min, max).toInt();
+
+  double _boundedWeight(double value) =>
+      value <= 0 ? 0 : value.clamp(1, 5).toDouble();
+
+  void _apply() {
+    Navigator.of(context).pop(
+      _ShelfFilters(
+        players: _boundedInt(_parseInt(_players), 1, 20),
+        maxPlaytime: _boundedInt(_parseInt(_maxTime), 5, 600),
+        minWeight: _boundedWeight(_parseWeight(_minWeight)),
+        maxWeight: _boundedWeight(_parseWeight(_maxWeight)),
+        category: _category.text.trim(),
+        mechanic: _mechanic.text.trim(),
+      ),
+    );
+  }
+
+  void _reset() => Navigator.of(context).pop(const _ShelfFilters());
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Filter the shelf', style: textTheme.headlineSmall),
+              const SizedBox(height: 4),
+              Text(
+                'Narrow by what fits tonight.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _players,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Players',
+                        hintText: 'Any',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _maxTime,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Max minutes',
+                        hintText: 'Any',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _minWeight,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Weight from',
+                        hintText: '1.0',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _maxWeight,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Weight to',
+                        hintText: '5.0',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _category,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  hintText: 'Any category',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _mechanic,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _apply(),
+                decoration: const InputDecoration(
+                  labelText: 'Mechanic',
+                  hintText: 'Any mechanic',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Category and mechanic match their exact BGG names.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  TextButton(onPressed: _reset, child: const Text('Reset')),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: _apply,
+                    child: const Text('Apply filters'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -47,7 +47,7 @@
           <input type="hidden" name="csrf_token" value="{{.CSRF}}">
           <button class="button button--primary button--small" type="submit" {{if not $s.BGGUsername}}disabled{{end}}><svg><use href="#i-sync"/></svg> Sync now</button>
         </form>
-        <a class="text-link text-link--small" href="/settings">Refresh status</a>
+        <a class="text-link text-link--small" href="/settings#sync">Refresh status</a>
       </div>
     </div>
 

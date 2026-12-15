@@ -1,7 +1,7 @@
 {{define "shelf_results"}}
 {{$loans := .Loans}}
 <div class="results-head">
-  <p class="result-count" id="result-count">{{.Total}} {{if eq .Total 1}}game{{else}}games{{end}}{{if .Filters.HasFilters}} matching{{end}}</p>
+  <p class="result-count" data-result-count>{{.Total}} {{if eq .Total 1}}game{{else}}games{{end}}{{if .Filters.HasFilters}} matching{{end}}</p>
   {{if .Filters.HasFilters}}<a class="text-link text-link--small" href="/">Reset filters</a>{{end}}
 </div>
 
