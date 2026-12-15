@@ -1,3 +1,10 @@
+## [1.15.6](https://github.com/martynvdijke/board-games/compare/v1.15.5...v1.15.6) (2026-12-15)
+
+
+### Bug Fixes
+
+* **trmnl:** keep pick players inside content block ([6e87cf1](https://github.com/martynvdijke/board-games/commit/6e87cf1bd37be332075ca997dc5f3b19ac4834bb))
+
 ## [1.15.5](https://github.com/martynvdijke/board-games/compare/v1.15.4...v1.15.5) (2026-12-15)
 
 ## [1.15.4](https://github.com/martynvdijke/board-games/compare/v1.15.3...v1.15.4) (2026-12-14)
