@@ -1,3 +1,10 @@
+# [1.16.0](https://github.com/martynvdijke/board-games/compare/v1.15.6...v1.16.0) (2026-12-15)
+
+
+### Features
+
+* **ui:** add filters, skip link, accessible status and sync recovery ([afe5a72](https://github.com/martynvdijke/board-games/commit/afe5a72b77eeef84f87ddf1083f1596cbdfecfdc))
+
 ## [1.15.6](https://github.com/martynvdijke/board-games/compare/v1.15.5...v1.15.6) (2026-12-15)
 
 
