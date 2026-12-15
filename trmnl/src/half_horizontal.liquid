@@ -7,8 +7,8 @@
         <span class="label lg:label--large">Today's pick</span>
         <span class="title title--large lg:title--xlarge" data-clamp="2">{{ pick.name }}</span>
         <span class="label lg:label--large" data-clamp="1" data-clamp-lg="2">{{ pick.reason }}</span>
+        <span class="label lg:label--large">{% if pick.players != '' %}{{ pick.players }}{% endif %}{% if pick.playtime != '' %} · {{ pick.playtime }}{% endif %}</span>
       </div>
-      <span class="label lg:label--large">{% if pick.players != '' %}{{ pick.players }}{% endif %}{% if pick.playtime != '' %} · {{ pick.playtime }}{% endif %}</span>
     </div>
     {% else %}
     <div class="item">
