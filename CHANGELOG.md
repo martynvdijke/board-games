@@ -1,3 +1,10 @@
+## [1.16.1](https://github.com/martynvdijke/board-games/compare/v1.16.0...v1.16.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **auth:** extend sessions to 90 days with sliding expiry ([1173387](https://github.com/martynvdijke/board-games/commit/1173387c5a172afcc6161c28105bcc35d81e3ebe))
+
 # [1.16.0](https://github.com/martynvdijke/board-games/compare/v1.15.6...v1.16.0) (2026-12-15)
 
 
