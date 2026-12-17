@@ -73,7 +73,7 @@ func Load() (*Config, error) {
 		BaseURL:              strings.TrimRight(env("BASE_URL", "http://localhost:6270"), "/"),
 		DatabasePath:         env("DATABASE_PATH", "./data/boardgames.db"),
 		SessionSecret:        os.Getenv("SESSION_SECRET"),
-		SessionTTL:           duration("SESSION_TTL", 720*time.Hour),
+		SessionTTL:           duration("SESSION_TTL", 2160*time.Hour),
 		OIDCIssuer:           os.Getenv("OIDC_ISSUER"),
 		OIDCClientID:         os.Getenv("OIDC_CLIENT_ID"),
 		OIDCClientSecret:     os.Getenv("OIDC_CLIENT_SECRET"),

@@ -159,6 +159,133 @@ func TestExpiredSession(t *testing.T) {
 			t.Error("expired session should not authenticate")
 		}
 	})).ServeHTTP(rr, r)
+	var remaining int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expired session row remaining = %d, want 0", remaining)
+	}
+}
+
+func TestSessionSlidingExpiration(t *testing.T) {
+	m, u := testManager(t)
+	m.cfg.SessionTTL = 90 * 24 * time.Hour
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if err := m.StartSession(rec, req, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("no session cookie")
+	}
+	cookie := cookies[0]
+
+	// Fresh login cookie carries the full configured TTL.
+	if cookie.MaxAge != int(m.cfg.SessionTTL.Seconds()) {
+		t.Fatalf("cookie MaxAge = %d, want %d", cookie.MaxAge, int(m.cfg.SessionTTL.Seconds()))
+	}
+	if d := time.Until(cookie.Expires); d < m.cfg.SessionTTL-time.Minute || d > m.cfg.SessionTTL+time.Minute {
+		t.Fatalf("cookie Expires is %s away, want about %s", d, m.cfg.SessionTTL)
+	}
+
+	// Put the session inside the second half of its lifetime.
+	tokenHash := hashToken(cookie.Value)
+	nearExpiry := time.Now().UTC().Add(30 * 24 * time.Hour)
+	if _, err := m.db.Exec(`UPDATE sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`,
+		db.Timestamp(nearExpiry), db.Timestamp(time.Now().UTC().Add(-48*time.Hour)), tokenHash); err != nil {
+		t.Fatal(err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	authenticated := false
+	m.LoadSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authenticated = FromContext(r.Context()) != nil
+	})).ServeHTTP(rr, r)
+	if !authenticated {
+		t.Fatal("valid session should authenticate")
+	}
+
+	var storedExpires, storedSeen string
+	if err := m.db.QueryRow(`SELECT expires_at, last_seen_at FROM sessions WHERE token_hash=?`, tokenHash).
+		Scan(&storedExpires, &storedSeen); err != nil {
+		t.Fatal(err)
+	}
+	exp, err := time.Parse(time.RFC3339, storedExpires)
+	if err != nil {
+		t.Fatalf("parse stored expires_at: %v", err)
+	}
+	wantExpiry := time.Now().UTC().Add(m.cfg.SessionTTL)
+	if diff := exp.Sub(wantExpiry); diff < -5*time.Second || diff > 5*time.Second {
+		t.Fatalf("slid expires_at = %s, want about %s (diff %s)", exp, wantExpiry, diff)
+	}
+	seen, err := time.Parse(time.RFC3339, storedSeen)
+	if err != nil {
+		t.Fatalf("parse stored last_seen_at: %v", err)
+	}
+	if time.Since(seen) > 5*time.Second {
+		t.Fatalf("last_seen_at = %s, want recent", seen)
+	}
+
+	// The browser cookie is refreshed to match the slid session.
+	var refreshed *http.Cookie
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == SessionCookie {
+			refreshed = c
+		}
+	}
+	if refreshed == nil {
+		t.Fatal("sliding session did not refresh the cookie")
+	}
+	if refreshed.Value != cookie.Value {
+		t.Fatal("refreshed cookie changed the session token")
+	}
+	if refreshed.MaxAge != int(m.cfg.SessionTTL.Seconds()) {
+		t.Fatalf("refreshed MaxAge = %d, want %d", refreshed.MaxAge, int(m.cfg.SessionTTL.Seconds()))
+	}
+	if d := time.Until(refreshed.Expires); d < m.cfg.SessionTTL-time.Minute || d > m.cfg.SessionTTL+time.Minute {
+		t.Fatalf("refreshed Expires is %s away, want about %s", d, m.cfg.SessionTTL)
+	}
+}
+
+func TestSessionNotExtendedInFirstHalf(t *testing.T) {
+	m, u := testManager(t)
+	m.cfg.SessionTTL = 90 * 24 * time.Hour
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if err := m.StartSession(rec, req, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	cookie := rec.Result().Cookies()[0]
+	tokenHash := hashToken(cookie.Value)
+	originalExpiry := db.Timestamp(time.Now().UTC().Add(60 * 24 * time.Hour))
+	if _, err := m.db.Exec(`UPDATE sessions SET expires_at=? WHERE token_hash=?`, originalExpiry, tokenHash); err != nil {
+		t.Fatal(err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	authenticated := false
+	m.LoadSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authenticated = FromContext(r.Context()) != nil
+	})).ServeHTTP(rr, r)
+	if !authenticated {
+		t.Fatal("valid session should authenticate")
+	}
+	var storedExpires string
+	if err := m.db.QueryRow(`SELECT expires_at FROM sessions WHERE token_hash=?`, tokenHash).Scan(&storedExpires); err != nil {
+		t.Fatal(err)
+	}
+	if storedExpires != originalExpiry {
+		t.Fatalf("expires_at = %s, want unchanged %s", storedExpires, originalExpiry)
+	}
+	if rr.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("session in its first half should not refresh the cookie, got %q", rr.Header().Get("Set-Cookie"))
+	}
 }
 
 func TestRevokedToken(t *testing.T) {

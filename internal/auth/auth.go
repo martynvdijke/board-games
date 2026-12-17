@@ -545,11 +545,18 @@ func (m *Manager) StartSession(w http.ResponseWriter, r *http.Request, userID st
 		hash, userID, csrf, db.Timestamp(now), db.Timestamp(expires), db.Timestamp(now), r.RemoteAddr, truncate(r.UserAgent(), 300)); err != nil {
 		return err
 	}
+	m.setSessionCookie(w, raw, expires)
+	return nil
+}
+
+// setSessionCookie writes the browser session cookie with an expiry driven by
+// the configured session TTL. It is shared by fresh logins and sliding
+// session extensions so every path keeps the same attributes and lifetime.
+func (m *Manager) setSessionCookie(w http.ResponseWriter, value string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
-		Name: SessionCookie, Value: raw, Path: "/", HttpOnly: true, Secure: m.secure,
+		Name: SessionCookie, Value: value, Path: "/", HttpOnly: true, Secure: m.secure,
 		SameSite: http.SameSiteLaxMode, Expires: expires, MaxAge: int(m.cfg.SessionTTL.Seconds()),
 	})
-	return nil
 }
 
 func truncate(s string, n int) string {
@@ -569,8 +576,11 @@ func (m *Manager) LoadSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(SessionCookie)
 		if err == nil && c.Value != "" {
-			a, err := m.sessionAuth(r, c.Value)
+			a, extended, err := m.sessionAuth(r, c.Value)
 			if err == nil {
+				if extended {
+					m.setSessionCookie(w, c.Value, a.Session.ExpiresAt)
+				}
 				r = r.WithContext(WithAuth(r.Context(), a))
 			} else if !errors.Is(err, ErrUnauthenticated) {
 				slog.Warn("session lookup failed", "error", err)
@@ -580,9 +590,12 @@ func (m *Manager) LoadSession(next http.Handler) http.Handler {
 	})
 }
 
-func (m *Manager) sessionAuth(r *http.Request, raw string) (*AuthContext, error) {
+// sessionAuth validates a raw session token. The returned bool reports whether
+// the session was sliding-extended and the caller should refresh the cookie.
+func (m *Manager) sessionAuth(r *http.Request, raw string) (*AuthContext, bool, error) {
 	hash := hashToken(raw)
-	now := db.Now()
+	nowTime := time.Now().UTC()
+	now := db.Timestamp(nowTime)
 	var u User
 	var s Session
 	var expires string
@@ -590,23 +603,34 @@ func (m *Manager) sessionAuth(r *http.Request, raw string) (*AuthContext, error)
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`, hash).
 		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.Role, &u.IsDemo, &u.LastLoginAt, &s.TokenHash, &s.UserID, &s.CSRFToken, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrUnauthenticated
+		return nil, false, ErrUnauthenticated
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if u.IsDemo && !m.cfg.DemoUserEnabled {
-		return nil, ErrUnauthenticated
+		return nil, false, ErrUnauthenticated
 	}
 	exp, _ := time.Parse(time.RFC3339, expires)
-	if time.Now().UTC().After(exp) {
+	if nowTime.After(exp) {
 		_, _ = m.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE token_hash=?`, hash)
-		return nil, ErrUnauthenticated
+		return nil, false, ErrUnauthenticated
 	}
 	s.ExpiresAt = exp
-	_, _ = m.db.ExecContext(r.Context(), `UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`,
-		now, hash, db.Timestamp(time.Now().Add(-5*time.Minute)))
-	return &AuthContext{User: &u, Session: &s, Via: "cookie", CSRFToken: s.CSRFToken, Scopes: []string{"read", "write", "trmnl"}}, nil
+	extended := false
+	// Slide the session once less than half of its lifetime remains. This keeps
+	// active users signed in while still expiring abandoned sessions.
+	if remaining := exp.Sub(nowTime); m.cfg.SessionTTL > 0 && remaining < m.cfg.SessionTTL/2 {
+		newExpiry := nowTime.Add(m.cfg.SessionTTL)
+		_, _ = m.db.ExecContext(r.Context(), `UPDATE sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`,
+			db.Timestamp(newExpiry), now, hash)
+		s.ExpiresAt = newExpiry
+		extended = true
+	} else {
+		_, _ = m.db.ExecContext(r.Context(), `UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`,
+			now, hash, db.Timestamp(nowTime.Add(-5*time.Minute)))
+	}
+	return &AuthContext{User: &u, Session: &s, Via: "cookie", CSRFToken: s.CSRFToken, Scopes: []string{"read", "write", "trmnl"}}, extended, nil
 }
 
 // SessionFromRequest resolves a browser session cookie without requiring the
@@ -617,7 +641,8 @@ func (m *Manager) SessionFromRequest(r *http.Request) (*AuthContext, error) {
 	if err != nil || c.Value == "" {
 		return nil, ErrUnauthenticated
 	}
-	return m.sessionAuth(r, c.Value)
+	a, _, err := m.sessionAuth(r, c.Value)
+	return a, err
 }
 
 // ClearSessionCookie removes the browser session cookie.

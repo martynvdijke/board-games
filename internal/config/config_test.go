@@ -3,7 +3,52 @@ package config
 import (
 	"os"
 	"testing"
+	"time"
 )
+
+func TestSessionTTLDefaultsTo90Days(t *testing.T) {
+	t.Setenv("SESSION_TTL", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SessionTTL != 2160*time.Hour {
+		t.Fatalf("SessionTTL = %s, want 2160h", cfg.SessionTTL)
+	}
+}
+
+func TestSessionTTLFromEnv(t *testing.T) {
+	t.Setenv("SESSION_TTL", "2160h")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SessionTTL != 2160*time.Hour {
+		t.Fatalf("SessionTTL = %s, want 2160h", cfg.SessionTTL)
+	}
+}
+
+func TestSessionTTLInvalidFallsBackToDefault(t *testing.T) {
+	t.Setenv("SESSION_TTL", "not-a-duration")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SessionTTL != 2160*time.Hour {
+		t.Fatalf("SessionTTL = %s, want the 2160h default", cfg.SessionTTL)
+	}
+}
+
+func TestSessionTTLRejectsNonPositive(t *testing.T) {
+	for _, value := range []string{"0s", "-1h"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("SESSION_TTL", value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load with SESSION_TTL=%q succeeded, want validation error", value)
+			}
+		})
+	}
+}
 
 func TestProductionRejectsFakeAuth(t *testing.T) {
 	t.Setenv("ENV", "production")

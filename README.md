@@ -208,6 +208,7 @@ All configuration is environment-based. The complete annotated list lives in
 | `BASE_URL` | `http://localhost:6270` | Public URL used for OIDC and absolute image links |
 | `DATABASE_PATH` | `./data/boardgames.db` | SQLite file; parent directory is created |
 | `SESSION_SECRET` | dev-only generated | Required in production, 32+ random bytes |
+| `SESSION_TTL` | `2160h` | Browser session lifetime (90 days); active sessions slide forward |
 | `OIDC_ISSUER` | — | Issuer URL; discovery is automatic |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | OIDC client credentials (`OIDC_CLIENT_SECRET_FILE` reads a mounted secret) |
 | `OIDC_REDIRECT_URL` | `BASE_URL/auth/callback` | Override only if it differs |
