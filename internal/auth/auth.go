@@ -86,7 +86,7 @@ type AuthContext struct {
 	Session   *Session
 	Token     *Token
 	Scopes    []string
-	Via       string // cookie, token, jwt
+	Via       string // cookie, session, token, jwt
 	CSRFToken string
 }
 
@@ -528,6 +528,18 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// insertSession stores a session row. It takes an execer so browser logins and
+// device-code exchange can share one statement without nesting transactions.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (m *Manager) insertSession(ctx context.Context, ex execer, userID, tokenHash, csrf, ip, userAgent string, now, expires time.Time) error {
+	_, err := ex.ExecContext(ctx, `INSERT INTO sessions(token_hash,user_id,csrf_token,created_at,expires_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)`,
+		tokenHash, userID, csrf, db.Timestamp(now), db.Timestamp(expires), db.Timestamp(now), ip, truncate(userAgent, 300))
+	return err
+}
+
 // StartSession creates a fresh session and sets the cookie.
 func (m *Manager) StartSession(w http.ResponseWriter, r *http.Request, userID string) error {
 	raw, err := randomString(32)
@@ -538,11 +550,9 @@ func (m *Manager) StartSession(w http.ResponseWriter, r *http.Request, userID st
 	if err != nil {
 		return err
 	}
-	hash := hashToken(raw)
 	now := time.Now().UTC()
 	expires := now.Add(m.cfg.SessionTTL)
-	if _, err := m.db.ExecContext(r.Context(), `INSERT INTO sessions(token_hash,user_id,csrf_token,created_at,expires_at,last_seen_at,ip,user_agent) VALUES(?,?,?,?,?,?,?,?)`,
-		hash, userID, csrf, db.Timestamp(now), db.Timestamp(expires), db.Timestamp(now), r.RemoteAddr, truncate(r.UserAgent(), 300)); err != nil {
+	if err := m.insertSession(r.Context(), m.db, userID, hashToken(raw), csrf, r.RemoteAddr, r.UserAgent(), now, expires); err != nil {
 		return err
 	}
 	m.setSessionCookie(w, raw, expires)
@@ -593,28 +603,49 @@ func (m *Manager) LoadSession(next http.Handler) http.Handler {
 // sessionAuth validates a raw session token. The returned bool reports whether
 // the session was sliding-extended and the caller should refresh the cookie.
 func (m *Manager) sessionAuth(r *http.Request, raw string) (*AuthContext, bool, error) {
+	u, s, extended, err := m.lookupSession(r.Context(), raw)
+	if err != nil {
+		return nil, false, err
+	}
+	return &AuthContext{User: u, Session: s, Via: "cookie", CSRFToken: s.CSRFToken, Scopes: []string{"read", "write", "trmnl"}}, extended, nil
+}
+
+// sessionTokenAuth accepts a session token as a bearer credential. It behaves
+// like a browser session for validation and sliding expiry but never sets a
+// cookie; the API uses it for sessions minted by the device authorization flow.
+func (m *Manager) sessionTokenAuth(ctx context.Context, raw string) (*AuthContext, error) {
+	u, s, _, err := m.lookupSession(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &AuthContext{User: u, Session: s, Via: "session", CSRFToken: s.CSRFToken, Scopes: []string{"read", "write", "trmnl"}}, nil
+}
+
+// lookupSession resolves a raw session token, deleting expired rows and
+// sliding the expiry once less than half the lifetime remains.
+func (m *Manager) lookupSession(ctx context.Context, raw string) (*User, *Session, bool, error) {
 	hash := hashToken(raw)
 	nowTime := time.Now().UTC()
 	now := db.Timestamp(nowTime)
 	var u User
 	var s Session
 	var expires string
-	err := m.db.QueryRowContext(r.Context(), `SELECT u.id,u.email,u.name,u.avatar_url,u.role,u.is_demo,coalesce(u.last_login_at,''), s.token_hash,s.user_id,s.csrf_token,s.expires_at
+	err := m.db.QueryRowContext(ctx, `SELECT u.id,u.email,u.name,u.avatar_url,u.role,u.is_demo,coalesce(u.last_login_at,''), s.token_hash,s.user_id,s.csrf_token,s.expires_at
 		FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`, hash).
 		Scan(&u.ID, &u.Email, &u.Name, &u.AvatarURL, &u.Role, &u.IsDemo, &u.LastLoginAt, &s.TokenHash, &s.UserID, &s.CSRFToken, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, ErrUnauthenticated
+		return nil, nil, false, ErrUnauthenticated
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	if u.IsDemo && !m.cfg.DemoUserEnabled {
-		return nil, false, ErrUnauthenticated
+		return nil, nil, false, ErrUnauthenticated
 	}
 	exp, _ := time.Parse(time.RFC3339, expires)
 	if nowTime.After(exp) {
-		_, _ = m.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE token_hash=?`, hash)
-		return nil, false, ErrUnauthenticated
+		_, _ = m.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=?`, hash)
+		return nil, nil, false, ErrUnauthenticated
 	}
 	s.ExpiresAt = exp
 	extended := false
@@ -622,15 +653,15 @@ func (m *Manager) sessionAuth(r *http.Request, raw string) (*AuthContext, bool, 
 	// active users signed in while still expiring abandoned sessions.
 	if remaining := exp.Sub(nowTime); m.cfg.SessionTTL > 0 && remaining < m.cfg.SessionTTL/2 {
 		newExpiry := nowTime.Add(m.cfg.SessionTTL)
-		_, _ = m.db.ExecContext(r.Context(), `UPDATE sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`,
+		_, _ = m.db.ExecContext(ctx, `UPDATE sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`,
 			db.Timestamp(newExpiry), now, hash)
 		s.ExpiresAt = newExpiry
 		extended = true
 	} else {
-		_, _ = m.db.ExecContext(r.Context(), `UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`,
+		_, _ = m.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND last_seen_at < ?`,
 			now, hash, db.Timestamp(nowTime.Add(-5*time.Minute)))
 	}
-	return &AuthContext{User: &u, Session: &s, Via: "cookie", CSRFToken: s.CSRFToken, Scopes: []string{"read", "write", "trmnl"}}, extended, nil
+	return &u, &s, extended, nil
 }
 
 // SessionFromRequest resolves a browser session cookie without requiring the
@@ -732,9 +763,14 @@ func (m *Manager) RevokeSession(ctx context.Context, userID, sessionID string) e
 	return nil
 }
 
-// CleanupSessions removes expired session rows.
+// CleanupSessions removes expired session rows and expired device
+// authorization requests.
 func (m *Manager) CleanupSessions(ctx context.Context) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, db.Now())
+	now := db.Now()
+	if _, err := m.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now); err != nil {
+		return err
+	}
+	_, err := m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE expires_at < ?`, now)
 	return err
 }
 
@@ -775,7 +811,7 @@ func (m *Manager) RequireCSRF(next http.Handler) http.Handler {
 	})
 }
 
-// AuthenticateBearer accepts personal tokens first, then OIDC JWTs.
+// AuthenticateBearer accepts personal tokens, session tokens, or OIDC JWTs.
 func (m *Manager) AuthenticateBearer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
@@ -796,6 +832,13 @@ func (m *Manager) AuthenticateBearer(next http.Handler) http.Handler {
 func (m *Manager) TokenAuth(ctx context.Context, raw string) (*AuthContext, error) {
 	if strings.HasPrefix(raw, "bg_") {
 		return m.personalTokenAuth(ctx, raw)
+	}
+	a, err := m.sessionTokenAuth(ctx, raw)
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, ErrUnauthenticated) {
+		return nil, err
 	}
 	return m.jwtAuth(ctx, raw)
 }

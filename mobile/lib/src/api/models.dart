@@ -83,16 +83,63 @@ class DemoCredentials {
   }
 }
 
+class SsoConfig {
+  const SsoConfig({this.enabled = false});
+
+  final bool enabled;
+
+  factory SsoConfig.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return SsoConfig(enabled: boolOf(map, 'enabled'));
+  }
+}
+
 class AuthConfig {
-  const AuthConfig({required this.demo});
+  const AuthConfig({
+    required this.demo,
+    this.sso = const SsoConfig(enabled: false),
+  });
 
   final DemoCredentials demo;
+  final SsoConfig sso;
 
   factory AuthConfig.fromJson(Map<String, dynamic> json) {
     final map = lowerKeys(json);
     final demo = map['demo'];
+    final sso = map['sso'];
     return AuthConfig(
       demo: DemoCredentials.fromJson(demo is Map ? lowerKeys(demo) : const {}),
+      sso: SsoConfig.fromJson(sso is Map ? lowerKeys(sso) : const {}),
+    );
+  }
+}
+
+class DeviceAuthStart {
+  const DeviceAuthStart({
+    required this.deviceCode,
+    required this.userCode,
+    required this.verificationUri,
+    required this.verificationUriComplete,
+    required this.expiresIn,
+    required this.interval,
+  });
+
+  final String deviceCode;
+  final String userCode;
+  final String verificationUri;
+  final String verificationUriComplete;
+  final int expiresIn;
+  final int interval;
+
+  factory DeviceAuthStart.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return DeviceAuthStart(
+      deviceCode: stringOf(map, 'device_code'),
+      userCode: stringOf(map, 'user_code'),
+      verificationUri: stringOf(map, 'verification_uri'),
+      verificationUriComplete: stringOf(map, 'verification_uri_complete'),
+      expiresIn: intOf(map, 'expires_in'),
+      interval: intOf(map, 'interval'),
     );
   }
 }

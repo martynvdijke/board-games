@@ -1,14 +1,22 @@
 # REST API
 
-Base path: `/api/v1`. Authentication is a personal token:
+Base path: `/api/v1`. Most endpoints accept a personal token, an OIDC ID token,
+or a session token issued by the Android SSO device flow:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" https://shelf.example.com/api/v1/me
 ```
 
-Tokens are created in **Settings → API tokens** and shown once. Scopes are
-`read`, `write`, and `trmnl`. A `write` token also grants read access; a `trmnl`
-token is intentionally limited to the feed.
+Personal tokens are created in **Settings → API tokens** and shown once. Scopes
+are `read`, `write`, and `trmnl`. A `write` token also grants read access; a
+`trmnl` token is intentionally limited to the feed.
+
+The Android app signs in through the server's SSO using the public device
+authorization endpoints (`POST /auth/device/start` and
+`POST /auth/device/token`). The resulting bearer token is a session token with
+the `SESSION_TTL` lifetime (90 days by default, sliding while active), the
+`read`, `write` and `trmnl` scopes, and appears under **Settings → Where you're
+signed in** on the web where it can be revoked.
 
 The live OpenAPI 3.1 document is at `/api/openapi.json`; a browsable reference
 is at `/api/docs`.
@@ -47,6 +55,9 @@ List endpoints take `limit` (1–100, default 24) and `offset` (≥0):
 
 | Method | Path | Scope | Notes |
 | --- | --- | --- | --- |
+| POST | `/auth/device/start` | public | Start Android SSO device login; returns `device_code`, `user_code` and verification URLs |
+| POST | `/auth/device/token` | public | Poll an approved device login for a bearer session token |
+| GET | `/auth/config` | public | Demo availability and whether SSO is enabled |
 | GET | `/me` | read | Current user and token scopes |
 | GET | `/me/export` | read | JSON copy of profile, settings, shelf, plays and token metadata |
 | DELETE | `/me` | token or session+CSRF | Delete the account and all owned data; last admin gets `409` |

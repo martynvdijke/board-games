@@ -80,6 +80,10 @@ func (h *Handler) Routes() http.Handler {
 	// Public discovery endpoint for companion apps; it deliberately bypasses
 	// bearer authentication so a fresh install can learn the demo credentials.
 	mux.Handle("GET /v1/auth/config", h.rateLimit(http.HandlerFunc(h.authConfig)))
+	// Device authorization for the Android companion: the app has no token
+	// yet, so both the start and poll endpoints are public and rate limited.
+	mux.Handle("POST /v1/auth/device/start", h.rateLimit(http.HandlerFunc(h.deviceStart)))
+	mux.Handle("POST /v1/auth/device/token", h.rateLimit(http.HandlerFunc(h.deviceToken)))
 	// Public telemetry discovery so the companion app can resolve its OTLP
 	// exporter at runtime instead of at build time. Exposure is limited to an
 	// endpoint URL and feature flags; the endpoint itself must be reachable

@@ -145,10 +145,12 @@ proxy-aware.
 
 ## Android companion
 
-A Flutter companion app lives in [`mobile/`](mobile/). It signs in with a
-personal API token (create one under **Settings → API tokens**) and offers the
-shelf, game details, play logging, statistics, shelf edits, sync progress, and
-the same warm visual language.
+A Flutter companion app lives in [`mobile/`](mobile/). It signs in through the
+server's SSO using a device authorization flow in the system browser and keeps
+a 90-day sliding session, with a personal API token as a fallback (create one
+under **Settings → API tokens**). It offers the shelf, game details, play
+logging, statistics, shelf edits, sync progress, and the same warm visual
+language.
 
 Download `the-shelf-<version>-android.apk` from a GitHub release, or build it:
 
@@ -208,7 +210,7 @@ All configuration is environment-based. The complete annotated list lives in
 | `BASE_URL` | `http://localhost:6270` | Public URL used for OIDC and absolute image links |
 | `DATABASE_PATH` | `./data/boardgames.db` | SQLite file; parent directory is created |
 | `SESSION_SECRET` | dev-only generated | Required in production, 32+ random bytes |
-| `SESSION_TTL` | `2160h` | Browser session lifetime (90 days); active sessions slide forward |
+| `SESSION_TTL` | `2160h` | Session lifetime (90 days) for browser and Android SSO sessions; active sessions slide forward |
 | `OIDC_ISSUER` | — | Issuer URL; discovery is automatic |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | OIDC client credentials (`OIDC_CLIENT_SECRET_FILE` reads a mounted secret) |
 | `OIDC_REDIRECT_URL` | `BASE_URL/auth/callback` | Override only if it differs |

@@ -85,7 +85,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
         content: const Text(
-          'The server URL and token will be removed from this device.',
+          'The server address and sign-in will be removed from this device.',
         ),
         actions: [
           TextButton(
@@ -110,9 +110,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (url == null) return;
     final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
     if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open $url')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not open $url')));
     }
   }
 
@@ -133,9 +132,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -163,7 +161,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       saved = file;
     } on ApiException catch (error) {
       message = error.isUnauthorized
-          ? 'That token is no longer valid. Sign in again with a fresh token.'
+          ? 'That sign-in is no longer valid. Sign in again.'
           : error.message;
     } catch (_) {
       message = 'The export could not be saved on this device.';
@@ -467,7 +465,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   _InfoRow(label: 'Server', value: auth.serverUrl),
                   const Divider(height: 24),
-                  _InfoRow(label: 'Token', value: _maskedToken(auth.token)),
+                  _InfoRow(
+                    label: auth.token.startsWith('bg_') ? 'Token' : 'Session',
+                    value: _maskedToken(auth.token),
+                  ),
                   const Divider(height: 24),
                   _InfoRow(
                     label: 'Scopes',
@@ -476,6 +477,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            if (auth.token.isNotEmpty && !auth.token.startsWith('bg_')) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  'Signed in with SSO. Review or revoke this device under Settings → Where you\'re signed in on the web.',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant, height: 1.4),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             OutlinedButton.icon(
               onPressed: _signOut,

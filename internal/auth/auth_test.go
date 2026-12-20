@@ -689,3 +689,346 @@ func TestRevokeSessionOnlyDeletesOwnedRow(t *testing.T) {
 		t.Fatalf("owned sessions remaining = %d, want 0", remaining)
 	}
 }
+
+func TestDeviceAuthorizationStartShapeAndHashedStorage(t *testing.T) {
+	m, _ := testManager(t)
+	ctx := context.Background()
+	start, err := m.StartDeviceAuthorization(ctx, strings.Repeat("1", 150), strings.Repeat("d", 400))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if start.DeviceCode == "" || len(start.DeviceCode) < 32 {
+		t.Fatalf("device code too short: %q", start.DeviceCode)
+	}
+	if len(start.UserCode) != 9 || start.UserCode[4] != '-' {
+		t.Fatalf("user code shape = %q, want XXXX-XXXX", start.UserCode)
+	}
+	if start.ExpiresIn != 600 || start.Interval != 2 {
+		t.Fatalf("expires_in=%d interval=%d, want 600/2", start.ExpiresIn, start.Interval)
+	}
+	wantURI := strings.TrimRight(m.cfg.BaseURL, "/") + "/auth/device"
+	if start.VerificationURI != wantURI {
+		t.Fatalf("verification_uri = %q, want %q", start.VerificationURI, wantURI)
+	}
+	if start.VerificationURIComplete != wantURI+"?code="+url.QueryEscape(start.UserCode) {
+		t.Fatalf("verification_uri_complete = %q", start.VerificationURIComplete)
+	}
+	var storedHash, expiresAt, ip, ua string
+	if err := m.db.QueryRow(`SELECT device_code_hash,expires_at,ip,user_agent FROM device_authorizations WHERE user_code=?`, start.UserCode).
+		Scan(&storedHash, &expiresAt, &ip, &ua); err != nil {
+		t.Fatal(err)
+	}
+	if storedHash != hashToken(start.DeviceCode) {
+		t.Fatal("stored hash does not match hashToken(device code)")
+	}
+	if storedHash == start.DeviceCode {
+		t.Fatal("raw device code was stored")
+	}
+	exp, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Until(exp); d < DeviceCodeTTL-time.Minute || d > DeviceCodeTTL+time.Minute {
+		t.Fatalf("expires_at is %s away, want about %s", d, DeviceCodeTTL)
+	}
+	if len(ip) != 100 || len(ua) != 300 {
+		t.Fatalf("truncation ip=%d ua=%d, want 100/300", len(ip), len(ua))
+	}
+}
+
+func approveAndPollToken(t *testing.T, m *Manager, userID string) *DeviceToken {
+	t.Helper()
+	ctx := context.Background()
+	start, err := m.StartDeviceAuthorization(ctx, "203.0.113.4", "The Shelf Android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApproveDeviceAuthorization(ctx, userID, start.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	tok, err := m.PollDeviceAuthorization(ctx, start.DeviceCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func TestDeviceAuthorizationApproveAndPollIssuesSessionBearer(t *testing.T) {
+	m, u := testManager(t)
+	m.cfg.SessionTTL = 90 * 24 * time.Hour
+	ctx := context.Background()
+	start, err := m.StartDeviceAuthorization(ctx, "203.0.113.4", "The Shelf Android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pending polls report pending.
+	if _, err := m.PollDeviceAuthorization(ctx, start.DeviceCode); !errors.Is(err, ErrDevicePending) {
+		t.Fatalf("pending poll = %v, want ErrDevicePending", err)
+	}
+	if err := m.ApproveDeviceAuthorization(ctx, u.ID, strings.ToLower(start.UserCode)); err != nil {
+		t.Fatalf("approve with lowercase code: %v", err)
+	}
+	tok, err := m.PollDeviceAuthorization(ctx, start.DeviceCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(tok.Token, "bg_") {
+		t.Fatal("device flow must not issue a bg_ personal token")
+	}
+	if tok.User == nil || tok.User.ID != u.ID {
+		t.Fatalf("poll user = %+v, want %s", tok.User, u.ID)
+	}
+	if d := time.Until(tok.ExpiresAt); d < m.cfg.SessionTTL-time.Minute || d > m.cfg.SessionTTL+time.Minute {
+		t.Fatalf("token expiry is %s away, want about %s", d, m.cfg.SessionTTL)
+	}
+	var hash, ip, ua string
+	if err := m.db.QueryRow(`SELECT token_hash,ip,user_agent FROM sessions WHERE user_id=?`, u.ID).Scan(&hash, &ip, &ua); err != nil {
+		t.Fatal(err)
+	}
+	if hash != hashToken(tok.Token) {
+		t.Fatal("session row hash does not match returned token")
+	}
+	if ip != "203.0.113.4" || ua != "The Shelf Android" {
+		t.Fatalf("session metadata ip=%q ua=%q", ip, ua)
+	}
+	// The raw token authenticates as a session bearer with full scopes.
+	a, err := m.TokenAuth(ctx, tok.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Via != "session" || a.Session == nil || a.User == nil || a.User.ID != u.ID {
+		t.Fatalf("auth context = %+v", a)
+	}
+	for _, scope := range []string{"read", "write", "trmnl"} {
+		if !HasScope(WithAuth(ctx, a), scope) {
+			t.Errorf("missing scope %q", scope)
+		}
+	}
+	// The same device code cannot be redeemed twice.
+	if _, err := m.PollDeviceAuthorization(ctx, start.DeviceCode); !errors.Is(err, ErrDeviceInvalid) {
+		t.Fatalf("second poll = %v, want ErrDeviceInvalid", err)
+	}
+}
+
+func TestDeviceAuthorizationExpiredAndInvalid(t *testing.T) {
+	m, u := testManager(t)
+	ctx := context.Background()
+	if _, err := m.PollDeviceAuthorization(ctx, "not-a-real-code"); !errors.Is(err, ErrDeviceInvalid) {
+		t.Fatalf("unknown code = %v, want ErrDeviceInvalid", err)
+	}
+	start, err := m.StartDeviceAuthorization(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), start.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApproveDeviceAuthorization(ctx, u.ID, start.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("approving expired = %v, want ErrNotFound", err)
+	}
+	if _, err := m.PollDeviceAuthorization(ctx, start.DeviceCode); !errors.Is(err, ErrDeviceExpired) {
+		t.Fatalf("expired poll = %v, want ErrDeviceExpired", err)
+	}
+	var n int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, start.UserCode).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("expired row count = %d, want deleted", n)
+	}
+}
+
+func TestDeviceAuthorizationApproveIdempotencyAndOwnership(t *testing.T) {
+	m, owner := testManager(t)
+	other, err := m.UpsertUser(context.Background(), "other@example.com", "Other", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	start, err := m.StartDeviceAuthorization(ctx, "", "The Shelf Android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApproveDeviceAuthorization(ctx, owner.ID, start.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	// Repeating the same user's approval is idempotent.
+	if err := m.ApproveDeviceAuthorization(ctx, owner.ID, start.UserCode); err != nil {
+		t.Fatalf("idempotent approve = %v, want nil", err)
+	}
+	// Another user cannot take over an approved request.
+	if err := m.ApproveDeviceAuthorization(ctx, other.ID, start.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other user approve = %v, want ErrNotFound", err)
+	}
+	// The browser still sees approved after the app has consumed it.
+	if _, err := m.PollDeviceAuthorization(ctx, start.DeviceCode); err != nil {
+		t.Fatal(err)
+	}
+	req, err := m.GetDeviceRequest(ctx, start.UserCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.State != "approved" || req.Device != "The Shelf Android" {
+		t.Fatalf("request after consume = %+v", req)
+	}
+	// Approving a consumed request is refused.
+	if err := m.ApproveDeviceAuthorization(ctx, owner.ID, start.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("approve consumed = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDeviceAuthorizationDenyAndLookup(t *testing.T) {
+	m, _ := testManager(t)
+	ctx := context.Background()
+	if _, err := m.GetDeviceRequest(ctx, "NOPE"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("malformed lookup = %v, want ErrNotFound", err)
+	}
+	start, err := m.StartDeviceAuthorization(ctx, "", "The Shelf Android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lookup normalises spaces and case.
+	req, err := m.GetDeviceRequest(ctx, strings.ToLower(strings.ReplaceAll(start.UserCode, "-", " ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.State != "pending" || req.UserCode != start.UserCode {
+		t.Fatalf("pending lookup = %+v", req)
+	}
+	if err := m.DenyDeviceAuthorization(ctx, "someone", start.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DenyDeviceAuthorization(ctx, "someone", start.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second deny = %v, want ErrNotFound", err)
+	}
+	if _, err := m.GetDeviceRequest(ctx, start.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("lookup after deny = %v, want ErrNotFound", err)
+	}
+	// An approved request cannot be denied.
+	start2, err := m.StartDeviceAuthorization(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := m.UpsertUser(ctx, "owner2@example.com", "Owner", "", true)
+	if err := m.ApproveDeviceAuthorization(ctx, owner.ID, start2.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DenyDeviceAuthorization(ctx, owner.ID, start2.UserCode); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deny approved = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDeviceAuthorizationCleanupRemovesExpiredRows(t *testing.T) {
+	m, u := testManager(t)
+	ctx := context.Background()
+	expired, err := m.StartDeviceAuthorization(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := m.StartDeviceAuthorization(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), expired.UserCode); err != nil {
+		t.Fatal(err)
+	}
+	// An expired session row is also removed by the same cleanup call.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	if err := m.StartSession(rec, req, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.db.Exec(`UPDATE sessions SET expires_at=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CleanupSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var expiredN, liveN, sessionsN int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, expired.UserCode).Scan(&expiredN); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, live.UserCode).Scan(&liveN); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessionsN); err != nil {
+		t.Fatal(err)
+	}
+	if expiredN != 0 || liveN != 1 || sessionsN != 0 {
+		t.Fatalf("after cleanup expired=%d live=%d sessions=%d, want 0/1/0", expiredN, liveN, sessionsN)
+	}
+}
+
+func TestSessionBearerSlidesExpiryAndRejectsExpired(t *testing.T) {
+	m, u := testManager(t)
+	m.cfg.SessionTTL = 90 * 24 * time.Hour
+	ctx := context.Background()
+	tok := approveAndPollToken(t, m, u.ID)
+	hash := hashToken(tok.Token)
+
+	nearExpiry := time.Now().UTC().Add(30 * 24 * time.Hour)
+	if _, err := m.db.Exec(`UPDATE sessions SET expires_at=?, last_seen_at=? WHERE token_hash=?`,
+		db.Timestamp(nearExpiry), db.Timestamp(time.Now().UTC().Add(-48*time.Hour)), hash); err != nil {
+		t.Fatal(err)
+	}
+	a, err := m.TokenAuth(ctx, tok.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Via != "session" {
+		t.Fatalf("Via = %q, want session", a.Via)
+	}
+	var storedExpires, storedSeen string
+	if err := m.db.QueryRow(`SELECT expires_at,last_seen_at FROM sessions WHERE token_hash=?`, hash).Scan(&storedExpires, &storedSeen); err != nil {
+		t.Fatal(err)
+	}
+	exp, err := time.Parse(time.RFC3339, storedExpires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExpiry := time.Now().UTC().Add(m.cfg.SessionTTL)
+	if diff := exp.Sub(wantExpiry); diff < -5*time.Second || diff > 5*time.Second {
+		t.Fatalf("slid expires_at = %s, want about %s", exp, wantExpiry)
+	}
+	seen, err := time.Parse(time.RFC3339, storedSeen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(seen) > 5*time.Second {
+		t.Fatalf("last_seen_at = %s, want recent", seen)
+	}
+
+	// Once expired the bearer is rejected and the row is deleted.
+	if _, err := m.db.Exec(`UPDATE sessions SET expires_at=? WHERE token_hash=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.TokenAuth(ctx, tok.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("expired bearer = %v, want ErrUnauthenticated", err)
+	}
+	var n int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash=?`, hash).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("expired session rows = %d, want 0", n)
+	}
+}
+
+func TestRevokingDeviceSessionInvalidatesBearer(t *testing.T) {
+	m, u := testManager(t)
+	ctx := context.Background()
+	tok := approveAndPollToken(t, m, u.ID)
+	sessions, err := m.ListSessions(ctx, u.ID)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions = %v err=%v, want 1", sessions, err)
+	}
+	if sessions[0].UserAgent != "The Shelf Android" {
+		t.Fatalf("device session user agent = %q", sessions[0].UserAgent)
+	}
+	if err := m.RevokeSession(ctx, u.ID, sessions[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.TokenAuth(ctx, tok.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("revoked bearer = %v, want ErrUnauthenticated", err)
+	}
+}

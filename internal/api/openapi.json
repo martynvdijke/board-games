@@ -134,7 +134,10 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["remove", "anonymise"],
+              "enum": [
+                "remove",
+                "anonymise"
+              ],
               "default": "remove"
             }
           }
@@ -1028,6 +1031,15 @@
                               "type": "string"
                             }
                           }
+                        },
+                        "sso": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean",
+                              "description": "True when OIDC or development fake authentication is configured, so the Android companion can offer SSO device sign-in."
+                            }
+                          }
                         }
                       }
                     }
@@ -1109,6 +1121,199 @@
           }
         },
         "description": "Requires a token with the trmnl scope. Image URLs are absolute. Caching is disabled."
+      }
+    },
+    "/auth/device/start": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Start device authorization",
+        "description": "Begins an SSO device login for the Android companion. The app opens verification_uri_complete in the system browser and polls /auth/device/token. Responses are never cached.",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device_name": {
+                    "type": "string",
+                    "description": "Optional friendly device name shown on the approval page.",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pending device authorization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "device_code": {
+                          "type": "string"
+                        },
+                        "user_code": {
+                          "type": "string",
+                          "description": "Short code formatted XXXX-XXXX."
+                        },
+                        "verification_uri": {
+                          "type": "string"
+                        },
+                        "verification_uri_complete": {
+                          "type": "string"
+                        },
+                        "expires_in": {
+                          "type": "integer",
+                          "description": "Seconds until the request expires."
+                        },
+                        "interval": {
+                          "type": "integer",
+                          "description": "Minimum seconds between token polls."
+                        }
+                      },
+                      "required": [
+                        "device_code",
+                        "user_code",
+                        "verification_uri",
+                        "verification_uri_complete",
+                        "expires_in",
+                        "interval"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/auth/device/token": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Poll device authorization",
+        "description": "Exchanges an approved device code for a bearer session token. The returned token is a regular session with the configured sliding lifetime (90 days by default) and read, write and trmnl scopes. Pending, expired and invalid requests return 400 with a distinct error code. Responses are never cached.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "device_code": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "device_code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approved bearer session token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "token_type": {
+                          "type": "string",
+                          "enum": [
+                            "Bearer"
+                          ]
+                        },
+                        "expires_in": {
+                          "type": "integer",
+                          "description": "Session lifetime in seconds."
+                        },
+                        "user": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "email": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "avatar_url": {
+                              "type": "string"
+                            },
+                            "role": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Pending, expired or invalid device authorization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "authorization_pending",
+                            "expired_token",
+                            "invalid_grant",
+                            "invalid_request"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
       }
     }
   },

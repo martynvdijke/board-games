@@ -16,8 +16,11 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   late final TextEditingController _server;
   final _token = TextEditingController();
-  bool _busy = false;
+  String? _pending;
+  String? _ssoAction;
   bool _tokenVisible = false;
+
+  bool get _busy => _pending != null;
 
   @override
   void initState() {
@@ -34,14 +37,37 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     super.dispose();
   }
 
-  Future<void> _connect() async {
+  Future<void> _signInWithSso() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
-    setState(() => _busy = true);
+    setState(() => _pending = 'sso');
+    await ref.read(authControllerProvider.notifier).signInWithSso(_server.text);
+    if (mounted) setState(() => _pending = null);
+  }
+
+  Future<void> _openSsoBrowser() async {
+    if (_ssoAction != null) return;
+    setState(() => _ssoAction = 'open');
+    await ref.read(authControllerProvider.notifier).openSsoBrowser();
+    if (mounted) setState(() => _ssoAction = null);
+  }
+
+  Future<void> _cancelSso() async {
+    if (_ssoAction != null) return;
+    setState(() => _ssoAction = 'cancel');
+    await ref.read(authControllerProvider.notifier).cancelSso();
+    if (mounted) setState(() => _ssoAction = null);
+  }
+
+  Future<void> _connect() async {
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _pending = 'token');
     final ok = await ref
         .read(authControllerProvider.notifier)
         .signIn(_server.text, _token.text);
     if (mounted) {
-      setState(() => _busy = false);
+      setState(() => _pending = null);
       if (!ok) {
         final message = ref.read(authControllerProvider).error;
         if (message.isNotEmpty) showShelfSnack(context, message, error: true);
@@ -50,13 +76,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _tryDemo() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
-    setState(() => _busy = true);
+    setState(() => _pending = 'demo');
     final ok = await ref
         .read(authControllerProvider.notifier)
         .signInWithDemo(_server.text);
     if (mounted) {
-      setState(() => _busy = false);
+      setState(() => _pending = null);
       if (!ok) {
         final message = ref.read(authControllerProvider).error;
         if (message.isNotEmpty) showShelfSnack(context, message, error: true);
@@ -69,6 +96,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final scheme = Theme.of(context).colorScheme;
     final auth = ref.watch(authControllerProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final locked = _busy || auth.ssoWaiting;
     return Scaffold(
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -261,6 +289,61 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               ),
                             ),
                             const SizedBox(height: 14),
+                            if (auth.ssoWaiting)
+                              _SsoWaitingCard(
+                                userCode: auth.ssoUserCode,
+                                busy: _ssoAction != null,
+                                openingBrowser: _ssoAction == 'open',
+                                onOpenBrowser: _openSsoBrowser,
+                                onCancel: _cancelSso,
+                              )
+                            else
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  onPressed: _busy ? null : _signInWithSso,
+                                  icon: _pending == 'sso'
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.verified_user_outlined,
+                                          size: 20,
+                                        ),
+                                  label: const Text('Sign in with SSO'),
+                                ),
+                              ),
+                            if (auth.error.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              ErrorView(message: auth.error),
+                            ],
+                            const SizedBox(height: 22),
+                            Row(
+                              children: [
+                                const Expanded(child: Divider()),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  child: Text(
+                                    'Or use a personal API token',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                          letterSpacing: 1,
+                                        ),
+                                  ),
+                                ),
+                                const Expanded(child: Divider()),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
                             TextField(
                               controller: _token,
                               obscureText: !_tokenVisible,
@@ -284,18 +367,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                       : 'Show token',
                                 ),
                               ),
-                              onSubmitted: (_) => _busy ? null : _connect(),
+                              onSubmitted: (_) => locked ? null : _connect(),
                             ),
-                            if (auth.error.isNotEmpty) ...[
-                              const SizedBox(height: 14),
-                              ErrorView(message: auth.error),
-                            ],
-                            const SizedBox(height: 20),
+                            const SizedBox(height: 14),
                             SizedBox(
                               width: double.infinity,
-                              child: FilledButton(
-                                onPressed: _busy ? null : _connect,
-                                child: _busy
+                              child: OutlinedButton.icon(
+                                onPressed: locked ? null : _connect,
+                                icon: _pending == 'token'
                                     ? const SizedBox(
                                         width: 18,
                                         height: 18,
@@ -303,23 +382,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                           strokeWidth: 2,
                                         ),
                                       )
-                                    : const Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Text('Connect to my shelf'),
-                                          SizedBox(width: 8),
-                                          Icon(Icons.arrow_forward, size: 18),
-                                        ],
-                                      ),
+                                    : const Icon(Icons.key_outlined, size: 18),
+                                label: const Text('Connect to my shelf'),
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
                             SizedBox(
                               width: double.infinity,
-                              child: OutlinedButton(
-                                onPressed: _busy ? null : _tryDemo,
-                                child: _busy
+                              child: OutlinedButton.icon(
+                                onPressed: locked ? null : _tryDemo,
+                                icon: _pending == 'demo'
                                     ? const SizedBox(
                                         width: 18,
                                         height: 18,
@@ -327,18 +399,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                           strokeWidth: 2,
                                         ),
                                       )
-                                    : const Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                            Icons.explore_outlined,
-                                            size: 18,
-                                          ),
-                                          SizedBox(width: 8),
-                                          Text('Try the demo account'),
-                                        ],
+                                    : const Icon(
+                                        Icons.explore_outlined,
+                                        size: 18,
                                       ),
+                                label: const Text('Try the demo account'),
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -372,7 +437,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
-                                      'Create a token on the web under Settings → API tokens. The token is stored in Android secure storage and never leaves your device except to your own server.',
+                                      'SSO signs in with your account on this server. The app stays signed in while you use it, or for up to 90 days between visits. Review or revoke devices on the web under Settings → Where you\'re signed in. To use a personal API token instead, create one under Settings → API tokens; it is kept in Android secure storage and sent only to your own server.',
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodySmall
@@ -395,6 +460,126 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _SsoWaitingCard extends StatelessWidget {
+  const _SsoWaitingCard({
+    required this.userCode,
+    required this.busy,
+    required this.openingBrowser,
+    required this.onOpenBrowser,
+    required this.onCancel,
+  });
+
+  final String userCode;
+  final bool busy;
+  final bool openingBrowser;
+  final VoidCallback onOpenBrowser;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.verified_user_outlined,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Approve sign-in in your browser',
+                  style: textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'We opened your browser. Approve the request there, then come back — this screen updates by itself.',
+            style: textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+          if (userCode.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Sign-in code',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    userCode,
+                    style: textTheme.titleLarge?.copyWith(
+                      fontSize: 24,
+                      letterSpacing: 3.2,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy ? null : onOpenBrowser,
+                icon: openingBrowser
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.open_in_browser_outlined, size: 18),
+                label: const Text('Open browser again'),
+              ),
+              TextButton(
+                onPressed: busy ? null : onCancel,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                ),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

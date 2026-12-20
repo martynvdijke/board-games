@@ -61,6 +61,12 @@ func deviceLabel(ua string) string {
 	if ua == "" {
 		return "Unknown device"
 	}
+	if strings.HasPrefix(ua, "The Shelf") {
+		if len(ua) > 80 {
+			ua = ua[:80]
+		}
+		return strings.TrimSpace(ua)
+	}
 	var browser string
 	switch {
 	case strings.Contains(ua, "Edg/") || strings.Contains(ua, "EdgA/") || strings.Contains(ua, "EdgiOS/"):

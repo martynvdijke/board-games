@@ -216,4 +216,155 @@ void main() {
     expect(captured.url.path, '/api/v1/me');
     expect(captured.headers['Authorization'], 'Bearer bg_test');
   });
+
+  test('startDeviceAuth posts device name without Authorization', () async {
+    late http.Request captured;
+    final start = await ApiClient.startDeviceAuth(
+      'shelf.example.com/api/v1/',
+      deviceName: 'The Shelf Android',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'device_code': 'dev-1',
+              'user_code': 'ABCD-EFGH',
+              'verification_uri': 'https://shelf.example.com/auth/device',
+              'verification_uri_complete':
+                  'https://shelf.example.com/auth/device?code=ABCD-EFGH',
+              'expires_in': 600,
+              'interval': 2,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    expect(captured.method, 'POST');
+    expect(
+      captured.url.toString(),
+      'https://shelf.example.com/api/v1/auth/device/start',
+    );
+    expect(captured.headers['content-type'], contains('application/json'));
+    expect(captured.headers.containsKey('Authorization'), isFalse);
+    expect(
+      captured.headers['traceparent'],
+      matches(RegExp(r'^00-[0-9a-f]{32}-[0-9a-f]{16}-01$')),
+    );
+    expect(jsonDecode(captured.body), {'device_name': 'The Shelf Android'});
+    expect(start.deviceCode, 'dev-1');
+    expect(start.userCode, 'ABCD-EFGH');
+    expect(start.expiresIn, 600);
+    expect(start.interval, 2);
+  });
+
+  test('startDeviceAuth maps error envelope to ApiException', () async {
+    await expectLater(
+      ApiClient.startDeviceAuth(
+        'https://shelf.example.com',
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'error': {
+                'code': 'sso_disabled',
+                'message': 'SSO is not configured.',
+              },
+            }),
+            400,
+          ),
+        ),
+      ),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'sso_disabled')
+            .having((e) => e.message, 'message', 'SSO is not configured.'),
+      ),
+    );
+  });
+
+  test('pollDeviceAuth preserves pending error code', () async {
+    late http.Request captured;
+    await expectLater(
+      ApiClient.pollDeviceAuth(
+        'https://shelf.example.com',
+        'dev-1',
+        client: MockClient((request) async {
+          captured = request;
+          return http.Response(
+            jsonEncode({
+              'error': {
+                'code': 'authorization_pending',
+                'message': 'Waiting for approval.',
+              },
+            }),
+            400,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      ),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 400)
+            .having((e) => e.code, 'code', 'authorization_pending')
+            .having((e) => e.message, 'message', 'Waiting for approval.'),
+      ),
+    );
+    expect(captured.method, 'POST');
+    expect(
+      captured.url.toString(),
+      'https://shelf.example.com/api/v1/auth/device/token',
+    );
+    expect(captured.headers.containsKey('Authorization'), isFalse);
+    expect(jsonDecode(captured.body), {'device_code': 'dev-1'});
+  });
+
+  test('pollDeviceAuth returns token when approved', () async {
+    final token = await ApiClient.pollDeviceAuth(
+      'https://shelf.example.com',
+      'dev-1',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'data': {
+              'token': 'bg_sso_token',
+              'token_type': 'Bearer',
+              'expires_in': 7776000,
+              'user': {'id': 'u1', 'email': 'a@b.c', 'name': 'Alex'},
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+    expect(token, 'bg_sso_token');
+  });
+
+  test('pollDeviceAuth rejects an empty token', () async {
+    await expectLater(
+      ApiClient.pollDeviceAuth(
+        'https://shelf.example.com',
+        'dev-1',
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'data': {'token': ''},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      ),
+      throwsA(
+        isA<ApiException>().having(
+          (e) => e.message,
+          'message',
+          'The server returned no sign-in token.',
+        ),
+      ),
+    );
+  });
 }

@@ -33,9 +33,10 @@ copies until they rotate.
 
 ## App access for review
 
-The app needs a working instance and a personal API token; OIDC happens on the
-web only. The public host runs a shared demo account so reviewers do not need a
-private login:
+The app supports signing in with the server's SSO (OIDC through the system
+browser, with a 90-day sliding session) and also accepts a personal API token.
+The public host runs a shared demo account so reviewers do not need a private
+login:
 
 - Server URL: `https://board-games.vandijke.xyz`
 - On the login page, choose **Try the demo**, or open

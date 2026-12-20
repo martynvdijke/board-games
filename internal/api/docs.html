@@ -31,6 +31,7 @@
   <pre>curl -H "Authorization: Bearer bg_your_token" \
   http://localhost:6270/api/v1/games</pre>
   <p>Unauthorized requests return <code>401</code> with <code>WWW-Authenticate: Bearer</code>. Missing scopes return <code>403</code>. Rate limit: 120 requests per minute per user.</p>
+  <p><strong>Android SSO device flow.</strong> The companion can sign in without a personal token. It calls <code>POST /api/v1/auth/device/start</code> to receive a <code>user_code</code> and <code>verification_uri_complete</code>, opens that URL in the system browser, and the signed-in user approves the code at <code>/auth/device</code>. The app then polls <code>POST /api/v1/auth/device/token</code> with its <code>device_code</code> until it receives a bearer token. That token is a session token with the 90-day sliding session lifetime (extended while active) and the <code>read</code>, <code>write</code> and <code>trmnl</code> scopes; it appears in the signed-in devices list and can be revoked there. Pending polls return <code>authorization_pending</code>; expired or used requests return <code>expired_token</code> or <code>invalid_grant</code>.</p>
 
   <h2>Errors</h2>
   <pre>{

@@ -1,0 +1,59 @@
+{{define "content"}}
+<section class="login">
+  <div class="login-panel">
+    <div class="login-intro">
+      <a class="brand brand--large" href="/"><span class="brand-mark">S</span><span class="brand-name">{{.AppName}}</span></a>
+      <p class="eyebrow">Android companion</p>
+      <h1 class="display">Sign in on<br>your phone.</h1>
+      <p class="lede">Approve the request here and The Shelf app on your phone will be signed in as you.</p>
+      <div class="login-art" aria-hidden="true">
+        <div class="spine spine--1"></div>
+        <div class="spine spine--2"></div>
+        <div class="spine spine--3"></div>
+        <div class="spine spine--4"></div>
+        <div class="spine spine--5"></div>
+      </div>
+    </div>
+    <div class="login-card">
+      <p class="eyebrow">Device sign-in</p>
+      {{if eq .Data.State "approved"}}
+      <h2>You're signed in.</h2>
+      <p class="muted">Return to The Shelf app; you can close this tab.</p>
+      {{else if eq .Data.State "denied"}}
+      <h2>Sign-in cancelled</h2>
+      <p class="muted">Nothing was approved. You can close this tab and start again from the app if you change your mind.</p>
+      {{else if eq .Data.State "pending"}}
+      <h2>Approve this sign-in</h2>
+      <p class="muted">Check the code matches the one shown in The Shelf app on your phone.</p>
+      <p><strong><code>{{.Data.Code}}</code></strong></p>
+      <dl class="login-demo-creds">
+        <div>
+          <dt>Device</dt>
+          <dd>{{.Data.Device}}</dd>
+        </div>
+        <div>
+          <dt>Signed in as</dt>
+          <dd>{{.Data.Email}}</dd>
+        </div>
+      </dl>
+      <p class="muted">Approving signs The Shelf Android app into this account. It stays signed in for up to 90 days of activity, and you can sign it out from Settings at any time.</p>
+      <form method="post" action="/auth/device/approve">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="hidden" name="code" value="{{.Data.Code}}">
+        <button class="button button--primary button--wide" type="submit">Approve sign-in <svg aria-hidden="true"><use href="#i-check"/></svg></button>
+      </form>
+      <form method="post" action="/auth/device/deny">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <input type="hidden" name="code" value="{{.Data.Code}}">
+        <button class="button button--ghost button--wide" type="submit">Cancel</button>
+      </form>
+      <p class="fine-print">Only approve if you started this sign-in from your own device.</p>
+      {{else}}
+      <h2>{{if eq .Data.State "expired"}}Sign-in expired{{else}}Sign-in unavailable{{end}}</h2>
+      <div class="callout callout--danger" role="alert">{{if .Data.Message}}{{.Data.Message}}{{else}}This sign-in request can't be used. Start again from The Shelf app.{{end}}</div>
+      <p class="fine-print">You can close this tab.</p>
+      {{end}}
+    </div>
+  </div>
+</section>
+{{end}}

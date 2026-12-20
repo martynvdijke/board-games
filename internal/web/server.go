@@ -242,6 +242,9 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /account/delete", h.accountDeletePage)
 	mux.HandleFunc("GET /auth/login", h.Auth.Login)
 	mux.HandleFunc("GET /auth/callback", h.Auth.Callback)
+	mux.HandleFunc("GET /auth/device", h.requireUser(h.deviceApprovalPage))
+	mux.HandleFunc("POST /auth/device/approve", h.requireUser(h.deviceApprove))
+	mux.HandleFunc("POST /auth/device/deny", h.requireUser(h.deviceDeny))
 	mux.HandleFunc("POST /auth/demo", h.demoLogin)
 	mux.HandleFunc("POST /logout", h.Auth.Logout)
 

@@ -34,10 +34,29 @@ debug-signed APK.
 
 ## Connect
 
+### Sign in with SSO
+
+1. In the Android app, enter your server URL (for example
+   `https://shelf.example.com`).
+2. Tap **Sign in with SSO**. The app opens your server's sign-in page in the
+   system browser.
+3. Sign in through the server's OpenID Connect provider (for example Authelia),
+   then approve the request shown for The Shelf Android.
+4. Return to the app. It polls until approval and signs in automatically,
+   storing the session token in Android secure storage.
+
+The Android session uses the server's `SESSION_TTL` (90 days by default) and
+slides forward while the app is used, so an active device stays signed in. It
+appears under **Settings → Where you're signed in** on the web, where you can
+revoke it. If the server does not have SSO configured, the app reports that and
+offers the personal token fallback.
+
+### Sign in with a personal API token
+
 1. Open **Settings → API tokens** on the web app.
 2. Create a token with the `read` and `write` scopes.
-3. In the Android app, enter your server URL (for example
-   `https://shelf.example.com`) and paste the token.
+3. In the Android app, enter your server URL, expand the personal API token
+   option, and paste the token.
 4. The app validates the token against `GET /api/v1/me` and stores both values
    in Android secure storage.
 
@@ -45,7 +64,9 @@ Use a trusted HTTPS certificate. Cleartext HTTP is enabled only in debug
 builds for local development. With `adb reverse tcp:6270 tcp:6270`, a debug
 build can reach a local server at `http://127.0.0.1:6270`.
 
-Signing out clears the server URL and token; theme preference is kept.
+Signing out clears the server address and sign-in from this device; theme
+preference is kept. Revoke the device's session or token on the web if you
+also want to end it server-side.
 
 ## What works
 

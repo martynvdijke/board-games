@@ -80,4 +80,45 @@ void main() {
       'AD',
     );
   });
+
+  test('AuthConfig parses sso enabled, disabled, and missing', () {
+    final enabled = AuthConfig.fromJson({
+      'demo': {'enabled': false},
+      'sso': {'enabled': true},
+    });
+    expect(enabled.demo.enabled, isFalse);
+    expect(enabled.sso.enabled, isTrue);
+
+    final disabled = AuthConfig.fromJson({
+      'demo': {'enabled': true},
+      'sso': {'enabled': false},
+    });
+    expect(disabled.demo.enabled, isTrue);
+    expect(disabled.sso.enabled, isFalse);
+
+    final missing = AuthConfig.fromJson({
+      'demo': {'enabled': false},
+    });
+    expect(missing.sso.enabled, isFalse);
+  });
+
+  test('DeviceAuthStart parses snake_case device flow payload', () {
+    final start = DeviceAuthStart.fromJson({
+      'device_code': 'dev-123',
+      'user_code': 'ABCD-EFGH',
+      'verification_uri': 'https://server/auth/device',
+      'verification_uri_complete': 'https://server/auth/device?code=ABCD-EFGH',
+      'expires_in': 600,
+      'interval': 2,
+    });
+    expect(start.deviceCode, 'dev-123');
+    expect(start.userCode, 'ABCD-EFGH');
+    expect(start.verificationUri, 'https://server/auth/device');
+    expect(
+      start.verificationUriComplete,
+      'https://server/auth/device?code=ABCD-EFGH',
+    );
+    expect(start.expiresIn, 600);
+    expect(start.interval, 2);
+  });
 }

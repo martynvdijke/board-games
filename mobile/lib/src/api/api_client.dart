@@ -122,6 +122,127 @@ class ApiClient {
     }
   }
 
+  /// Starts the browser-based device sign-in flow. Public endpoint: no
+  /// Authorization header is sent.
+  static Future<DeviceAuthStart> startDeviceAuth(
+    String rawServerUrl, {
+    String deviceName = 'The Shelf Android',
+    http.Client? client,
+  }) async {
+    final baseUrl = normalizeServerUrl(rawServerUrl);
+    if (baseUrl.isEmpty) {
+      throw const ApiException('Enter your shelf address to sign in.');
+    }
+    final span = Telemetry.instance.beginSpan(
+      'HTTP POST /auth/device/start',
+      attributes: {
+        'http.request.method': 'POST',
+        'url.path': '/api/v1/auth/device/start',
+        'shelf.api': true,
+      },
+      kind: 3,
+    );
+    final httpClient = client ?? http.Client();
+    try {
+      final request =
+          http.Request('POST', Uri.parse('$baseUrl/api/v1/auth/device/start'))
+            ..headers.addAll({
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              'traceparent': span.traceparent,
+            })
+            ..body = jsonEncode({'device_name': deviceName});
+      final streamed = await httpClient
+          .send(request)
+          .timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamed);
+      final decoded = _decode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final error = asMap(decoded['error']);
+        throw ApiException(
+          stringOf(error, 'message', 'Could not start SSO sign-in. Try again.'),
+          statusCode: response.statusCode,
+          code: stringOf(error, 'code', 'request_failed'),
+        );
+      }
+      span.end(httpStatus: response.statusCode);
+      return DeviceAuthStart.fromJson(asMap(decoded['data']));
+    } on ApiException catch (error) {
+      span.end(httpStatus: error.statusCode, failure: error);
+      rethrow;
+    } catch (error) {
+      span.end(failure: error);
+      throw const ApiException(
+        'Could not reach the server. Check the URL and your connection.',
+      );
+    } finally {
+      if (client == null) httpClient.close();
+    }
+  }
+
+  /// Polls the device sign-in endpoint once. Pending/expired/invalid states
+  /// come back as [ApiException] with the server's error code intact.
+  static Future<String> pollDeviceAuth(
+    String rawServerUrl,
+    String deviceCode, {
+    http.Client? client,
+  }) async {
+    final baseUrl = normalizeServerUrl(rawServerUrl);
+    if (baseUrl.isEmpty) {
+      throw const ApiException('Enter your shelf address to sign in.');
+    }
+    final span = Telemetry.instance.beginSpan(
+      'HTTP POST /auth/device/token',
+      attributes: {
+        'http.request.method': 'POST',
+        'url.path': '/api/v1/auth/device/token',
+        'shelf.api': true,
+      },
+      kind: 3,
+    );
+    final httpClient = client ?? http.Client();
+    try {
+      final request =
+          http.Request('POST', Uri.parse('$baseUrl/api/v1/auth/device/token'))
+            ..headers.addAll({
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              'traceparent': span.traceparent,
+            })
+            ..body = jsonEncode({'device_code': deviceCode});
+      final streamed = await httpClient
+          .send(request)
+          .timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamed);
+      final decoded = _decode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final error = asMap(decoded['error']);
+        throw ApiException(
+          stringOf(error, 'message', 'Sign-in is still pending.'),
+          statusCode: response.statusCode,
+          code: stringOf(error, 'code', 'request_failed'),
+        );
+      }
+      final data = asMap(decoded['data']);
+      final token = stringOf(data, 'token');
+      if (token.isEmpty) {
+        throw const ApiException('The server returned no sign-in token.');
+      }
+      span.end(httpStatus: response.statusCode);
+      return token;
+    } on ApiException catch (error) {
+      span.end(httpStatus: error.statusCode, failure: error);
+      rethrow;
+    } catch (error) {
+      span.end(failure: error);
+      throw const ApiException(
+        'Could not reach the server. Check the URL and your connection.',
+      );
+    } finally {
+      if (client == null) httpClient.close();
+    }
+  }
+
   /// Loads the server's Firebase client configuration. The values are served at
   /// runtime, so the app build carries no google-services.json.
   Future<PushConfig> pushConfig() async {
@@ -294,7 +415,7 @@ class ApiClient {
             error,
             'message',
             response.statusCode == 401
-                ? 'That token is no longer valid. Sign in again with a fresh token.'
+                ? 'That sign-in is no longer valid. Sign in again.'
                 : 'The export could not be downloaded.',
           ),
           statusCode: response.statusCode,
