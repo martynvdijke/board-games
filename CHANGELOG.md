@@ -1,3 +1,10 @@
+# [1.17.0](https://github.com/martynvdijke/board-games/compare/v1.16.3...v1.17.0) (2026-12-20)
+
+
+### Features
+
+* **auth:** add Android SSO device login ([75ce741](https://github.com/martynvdijke/board-games/commit/75ce7413eaa82b31b44ad3f5492cb6a044c62e08))
+
 ## [1.16.3](https://github.com/martynvdijke/board-games/compare/v1.16.2...v1.16.3) (2026-12-18)
 
 ## [1.16.2](https://github.com/martynvdijke/board-games/compare/v1.16.1...v1.16.2) (2026-12-17)
