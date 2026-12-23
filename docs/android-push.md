@@ -78,16 +78,17 @@ inspect them: `push.enabled`, `push.project_id`, `push.api_key`,
 ## 3. Enable notifications in the app
 
 1. Install and sign in to the Android app.
-2. Open **Settings → Notifications** and switch **Alerts on this phone** on.
-3. Android 13+ shows the notification permission prompt at that moment. If it
-   was denied, re-enable it in the system app settings and toggle the switch
-   again.
-4. The app requests an FCM token, registers it with the server and remembers the
-   choice. The device is re-checked on every launch and when Android rotates the
-   token.
-
-Turning the switch off unregisters the token from the server and deletes it from
-Firebase; the device stops receiving alerts immediately.
+2. On first sign-in the app turns notifications on by itself: Android 13+ shows
+   the notification permission prompt, then the app requests an FCM token,
+   registers it with the server and remembers the choice. Later launches
+   restore Firebase without asking again.
+3. If the permission prompt is denied, the app remembers that choice and does
+   not prompt again. Re-enable notifications in the system app settings, then
+   switch **Settings → Notifications → Alerts on this phone** on.
+4. Turning the switch off is an explicit opt-out: the app unregisters the token
+   from the server and deletes it from Firebase, and later sign-ins leave
+   notifications off. The device is re-checked on every launch and when Android
+   rotates the token.
 
 ## 4. Test delivery
 
