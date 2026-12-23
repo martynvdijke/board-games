@@ -82,7 +82,8 @@ also want to end it server-side.
 - Theme: system, light, or dark
 - Trigger a BGG sync and watch its progress
 - Push notifications through Firebase Cloud Messaging, configured at runtime
-  from the server and switched on per device in Settings. See
+  from the server, enabled once on first sign-in, and switchable per device in
+  Settings (turning them off is remembered as an opt-out). See
   [android-push.md](android-push.md) for the operator setup.
 
 BoardGameGeek-origin plays are read-only in the app, matching the API. BGG

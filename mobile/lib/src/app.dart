@@ -54,7 +54,7 @@ class _ShelfAppState extends ConsumerState<ShelfApp> {
     if (identical(service, _push)) return;
     await _stopPush();
     _push = service;
-    await service.prepare();
+    await service.ensureEnabled();
     if (!mounted || !identical(ref.read(pushServiceProvider), service)) return;
     _foregroundSub = service.foregroundMessages.listen(_announce);
     _openedSub = service.openedMessages.listen(_announce);

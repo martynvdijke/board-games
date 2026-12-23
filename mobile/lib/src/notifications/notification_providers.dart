@@ -64,9 +64,11 @@ class PushController extends Notifier<PushState> {
   PushService get _service => ref.read(pushServiceProvider);
 
   /// Asks the server whether push is configured and reads the saved choice.
-  /// Any failure leaves the toggle hidden rather than raising an error.
+  /// A first sign-in auto-enables unless the user opted out; waiting on the
+  /// same single-flight call keeps the toggle in step with startup. Any
+  /// failure leaves the toggle hidden rather than raising an error.
   Future<void> refresh() async {
-    await _service.prepare();
+    await _service.ensureEnabled();
     final config = await _service.fetchConfig();
     final available = config?.usable ?? false;
     final enabled = available && await _service.isEnabled(config: config);
