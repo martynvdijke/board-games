@@ -1,3 +1,10 @@
+# [1.18.0](https://github.com/martynvdijke/board-games/compare/v1.17.2...v1.18.0) (2026-12-23)
+
+
+### Features
+
+* **mobile:** auto-enable push notifications on first sign-in ([#46](https://github.com/martynvdijke/board-games/issues/46)) ([8dc6ee0](https://github.com/martynvdijke/board-games/commit/8dc6ee088a4602fc1a49e1e628f72ab31f993415))
+
 ## [1.17.2](https://github.com/martynvdijke/board-games/compare/v1.17.1...v1.17.2) (2026-12-22)
 
 ## [1.17.1](https://github.com/martynvdijke/board-games/compare/v1.17.0...v1.17.1) (2026-12-21)
