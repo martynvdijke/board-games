@@ -130,6 +130,70 @@ Full reference: `/api/docs` in the running app, or the OpenAPI JSON at
 an optional `client_play_id`; retrying the same request with that key returns
 the original play instead of creating a duplicate.
 
+## MCP Server
+
+The Shelf exposes a personal, read-only [Model Context Protocol](https://modelcontextprotocol.io/)
+server over Streamable HTTP at `POST /api/mcp`. It uses a dedicated static
+bearer token from `MCP_TOKEN` (not a user API token), sent as
+`Authorization: Bearer <token>`. Every tool reads the data of one primary user:
+set `MCP_USER_ID` to a specific user ID, or leave it empty to use the oldest
+non-demo admin (falling back to the oldest non-demo account, then the oldest
+account).
+
+Requests are JSON-RPC 2.0. Supported methods are `initialize`, `ping`,
+`tools/list`, `tools/call`, and notifications. Responses carry the negotiated
+`MCP-Protocol-Version` header (supported legacy revisions: `2024-11-05`,
+`2025-03-26`, `2025-06-18`, `2025-11-25`; default `2025-11-25`) and
+`Cache-Control: no-store`. Non-POST requests return `405` with `Allow: POST`,
+missing or invalid tokens return `401` with `WWW-Authenticate: Bearer`, and
+JSON-RPC batches are rejected.
+
+Available tools:
+
+| Tool | Description |
+| --- | --- |
+| `list_games` | Shelf games with search, status, player, playtime, weight, category, mechanic and sort filters |
+| `get_game` | Full game details, categories, mechanics, credits, shelf notes, location and recent plays |
+| `list_plays` | Recorded plays, newest first, with optional game and year filters |
+| `get_play_stats` | Yearly play totals, monthly counts, top games, leaderboard, weight bands and shelf value |
+| `list_loans` | Open, closed, or all game loans with borrower, dates and overdue state |
+| `collection_stats` | Owned/unplayed/wishlist counts, longest-waiting game and collection value |
+| `pipeline` | Wishlist, want-to-play, preordered, for-trade and owned-never-played buckets |
+| `list_venues` | Play venues with play counts, distinct games, last played date and decided plays |
+
+All list tools accept an optional `limit` (default 100, max 500).
+
+Example OpenCode remote MCP configuration:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "board-games": {
+        "type": "remote",
+        "url": "https://shelf.example.com/api/mcp",
+        "headers": {
+          "Authorization": "Bearer {file:/root/.config/opencode/secrets/board_games_mcp_token}"
+        },
+        "oauth": false,
+        "disabled": false,
+        "codemode": false
+      }
+    }
+  }
+}
+```
+
+Store the `MCP_TOKEN` value in the referenced secret file and keep it readable
+only by its owner (`chmod 600`). For a quick check:
+
+```sh
+curl -X POST https://shelf.example.com/api/mcp \
+  -H "Authorization: Bearer $MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
 ## TRMNL
 
 The feed is designed for an 800×480 e-ink panel:
@@ -228,6 +292,8 @@ All configuration is environment-based. The complete annotated list lives in
 | `DEMO_USER_EMAIL` | `demo@theshelf.local` | Demo account email shown to visitors |
 | `DEMO_USER_NAME` | `Shelf Demo` | Demo display name |
 | `DEMO_USER_TOKEN` | empty | Published read+write token for the mobile demo; required when enabled in production |
+| `MCP_TOKEN` | empty | Bearer token for the read-only MCP server at `POST /api/mcp`; empty disables it |
+| `MCP_USER_ID` | empty | User whose data the MCP server reads; empty uses the oldest non-demo admin/account |
 | `TRUSTED_PROXIES` | loopback | CIDRs allowed to set forwarded headers |
 | `METRICS_ENABLED` | `true` | Expose Prometheus metrics at `/metrics` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Optional OTLP trace/metric export |
