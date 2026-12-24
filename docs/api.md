@@ -79,6 +79,7 @@ List endpoints take `limit` (1–100, default 24) and `offset` (≥0):
 | GET | `/sync` | read | Latest and recent sync runs |
 | POST | `/sync` | write | Starts a sync; `202` or `409` |
 | GET | `/trmnl` | trmnl | 800×480 display payload |
+| POST | `/mcp` | `MCP_TOKEN` | Read-only MCP server (Streamable HTTP, JSON-RPC 2.0); not a `/v1` route and not authenticated with personal API tokens |
 
 ### Start a sync
 

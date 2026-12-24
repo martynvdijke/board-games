@@ -93,6 +93,10 @@ func (h *Handler) Routes() http.Handler {
 	// Firebase values are shipped in the app anyway, and a fresh install needs
 	// them before it holds a token.
 	mux.Handle("GET /v1/push/config", h.rateLimit(http.HandlerFunc(h.handlePushConfig)))
+	// Read-only personal MCP server (Streamable HTTP). It authenticates with its
+	// own static bearer token (MCP_TOKEN) rather than user API tokens, so it sits
+	// outside the /v1 scope middleware.
+	mux.Handle("/mcp", newMCPHandler(h))
 
 	v1 := http.NewServeMux()
 	v1.Handle("GET /me", auth.RequireScope("read", http.HandlerFunc(h.me)))

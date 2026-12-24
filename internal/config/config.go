@@ -57,6 +57,8 @@ type Config struct {
 	DemoUserEmail        string
 	DemoUserName         string
 	DemoUserToken        string
+	MCPToken             string
+	MCPUserID            string
 	ShopCurrency         string
 	LogLevel             slog.Level
 	Timezone             string
@@ -108,6 +110,8 @@ func Load() (*Config, error) {
 		DemoUserEmail:        strings.ToLower(strings.TrimSpace(env("DEMO_USER_EMAIL", "demo@theshelf.local"))),
 		DemoUserName:         env("DEMO_USER_NAME", "Shelf Demo"),
 		DemoUserToken:        strings.TrimSpace(os.Getenv("DEMO_USER_TOKEN")),
+		MCPToken:             strings.TrimSpace(os.Getenv("MCP_TOKEN")),
+		MCPUserID:            strings.TrimSpace(os.Getenv("MCP_USER_ID")),
 		ShopCurrency:         currency(env("SHOP_CURRENCY", "GBP")),
 		LogLevel:             level(env("LOG_LEVEL", "info")),
 		Timezone:             env("TZ", "UTC"),
@@ -265,6 +269,8 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("dev_fake_auth", c.DevFakeAuth),
 		slog.Bool("demo_user_enabled", c.DemoUserEnabled),
 		slog.String("demo_user_token", redact(c.DemoUserToken)),
+		slog.String("mcp_token", redact(c.MCPToken)),
+		slog.String("mcp_user_id", c.MCPUserID),
 		slog.String("timezone", c.Timezone),
 		slog.String("shop_currency", c.ShopCurrency),
 		slog.String("version", c.Version),
