@@ -1,3 +1,10 @@
+# [1.19.0](https://github.com/martynvdijke/board-games/compare/v1.18.0...v1.19.0) (2026-12-24)
+
+
+### Features
+
+* **ui:** polish shelf browse and play logging across web and Android ([5d21584](https://github.com/martynvdijke/board-games/commit/5d215849354b7db8671a17d40c7543a14f79259b))
+
 # [1.18.0](https://github.com/martynvdijke/board-games/compare/v1.17.2...v1.18.0) (2026-12-23)
 
 
