@@ -1,3 +1,10 @@
+# [1.20.0](https://github.com/martynvdijke/board-games/compare/v1.19.1...v1.20.0) (2026-12-24)
+
+
+### Features
+
+* **mcp:** add personal MCP server ([#48](https://github.com/martynvdijke/board-games/issues/48)) ([d514d0c](https://github.com/martynvdijke/board-games/commit/d514d0c04684d9c2af01718ee344883ca4cd2bfe))
+
 ## [1.19.1](https://github.com/martynvdijke/board-games/compare/v1.19.0...v1.19.1) (2026-12-24)
 
 # [1.19.0](https://github.com/martynvdijke/board-games/compare/v1.18.0...v1.19.0) (2026-12-24)
