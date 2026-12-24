@@ -34,14 +34,17 @@ debug-signed APK.
 
 ## Connect
 
-### Sign in with SSO
+### Sign in with a pairing code
 
 1. In the Android app, enter your server URL (for example
    `https://shelf.example.com`).
-2. Tap **Sign in with SSO**. The app opens your server's sign-in page in the
-   system browser.
-3. Sign in through the server's OpenID Connect provider (for example Authelia),
-   then approve the request shown for The Shelf Android.
+2. Tap **Sign in with code**. The app shows a 6-character code (grouped for
+   reading, such as `K7M-4QX`) and opens your server's `/auth/device` page in
+   the system browser. You can copy the code or reopen the browser from the
+   pairing card.
+3. Sign in through the server's OpenID Connect provider (for example Authelia)
+   if needed, then enter the code (prefilled when the browser link includes it)
+   on the approval page and approve or cancel it.
 4. Return to the app. It polls until approval and signs in automatically,
    storing the session token in Android secure storage.
 

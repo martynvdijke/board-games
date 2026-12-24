@@ -174,8 +174,8 @@ func TestDeviceTokenInvalidAndExpiredCodes(t *testing.T) {
 		t.Errorf("missing code error = %v, want invalid_request", code)
 	}
 
-	deviceCode, userCode := startDevice(t, f)
-	if _, err := f.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), userCode); err != nil {
+	deviceCode, _ := startDevice(t, f)
+	if _, err := f.db.Exec(`UPDATE device_authorizations SET expires_at=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	rr = f.request(t, http.MethodPost, "/v1/auth/device/token", "", map[string]string{"device_code": deviceCode})
@@ -206,5 +206,34 @@ func TestDeviceSessionRevocationRejectsBearer(t *testing.T) {
 	}
 	if me := f.request(t, http.MethodGet, "/v1/me", token, nil); me.Code != http.StatusUnauthorized {
 		t.Fatalf("GET /v1/me after revoke = %d, want 401", me.Code)
+	}
+}
+
+func TestDeviceTokenDeniedAndNormalizedCodes(t *testing.T) {
+	f := setupAPI(t)
+	deviceCode, userCode := startDevice(t, f)
+	if len(userCode) != 6 {
+		t.Fatalf("user_code = %q, want 6 characters", userCode)
+	}
+	if err := f.handler.Auth.DenyDeviceAuthorization(context.Background(), f.user.ID, userCode); err != nil {
+		t.Fatal(err)
+	}
+	rr := f.request(t, http.MethodPost, "/v1/auth/device/token", "", map[string]string{"device_code": deviceCode})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("denied token = %d %s", rr.Code, rr.Body)
+	}
+	if code := decode(t, rr)["error"].(map[string]any)["code"]; code != "access_denied" {
+		t.Errorf("denied error = %v, want access_denied", code)
+	}
+
+	// Approving with lowercase and spaced input matches the stored hash.
+	deviceCode2, userCode2 := startDevice(t, f)
+	messy := strings.ToLower(userCode2[:3] + " " + userCode2[3:])
+	if err := f.handler.Auth.ApproveDeviceAuthorization(context.Background(), f.user.ID, messy); err != nil {
+		t.Fatalf("approve normalized code: %v", err)
+	}
+	rr = f.request(t, http.MethodPost, "/v1/auth/device/token", "", map[string]string{"device_code": deviceCode2})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("approved token = %d %s", rr.Code, rr.Body)
 	}
 }

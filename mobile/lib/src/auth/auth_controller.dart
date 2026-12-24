@@ -8,6 +8,7 @@ import '../api/api_client.dart';
 import '../api/api_exception.dart';
 import '../api/models.dart';
 import '../config.dart';
+import 'device_pairing.dart';
 import 'storage.dart';
 
 enum AuthStatus { loading, unauthenticated, authenticated }
@@ -44,6 +45,10 @@ class AuthState {
 
   /// Full URL (verification_uri_complete) to reopen in the browser.
   final String ssoVerificationUrl;
+
+  /// Base verification page shown in the pairing instructions.
+  String get ssoVerificationBaseUrl =>
+      pairingVerificationUri(ssoVerificationUrl);
 
   AuthState copyWith({
     AuthStatus? status,
@@ -490,6 +495,7 @@ class AuthController extends Notifier<AuthState> {
     final intervalSeconds = start.interval < 1 ? 1 : start.interval;
     var pollDelay = pollInterval ?? Duration(seconds: intervalSeconds);
     final deadline = DateTime.now().add(Duration(seconds: start.expiresIn));
+    var networkFailures = 0;
 
     while (true) {
       if (stale()) return false;
@@ -501,6 +507,7 @@ class AuthController extends Notifier<AuthState> {
           client: client,
         );
         if (stale()) return false;
+        networkFailures = 0;
         final signedIn = await _performSignIn(
           server,
           token,
@@ -528,6 +535,16 @@ class AuthController extends Notifier<AuthState> {
           case 'slow_down':
             pollDelay += const Duration(seconds: 5);
             break;
+          case 'access_denied':
+            state = state.copyWith(
+              status: AuthStatus.unauthenticated,
+              serverUrl: server,
+              error: 'The sign-in request was cancelled in the browser.',
+              ssoWaiting: false,
+              ssoUserCode: '',
+              ssoVerificationUrl: '',
+            );
+            return false;
           case 'expired_token':
             state = state.copyWith(
               status: AuthStatus.unauthenticated,
@@ -554,11 +571,22 @@ class AuthController extends Notifier<AuthState> {
         }
       } catch (_) {
         if (stale()) return false;
+        networkFailures++;
       }
       if (stale()) return false;
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) break;
-      final sleepFor = pollDelay > remaining ? remaining : pollDelay;
+      var wait = pollDelay;
+      if (networkFailures > 2) {
+        // Transient network failures back off up to 30 seconds.
+        final factor = 1 << (networkFailures - 2).clamp(0, 4);
+        final backoff = Duration(seconds: 2 * factor);
+        if (backoff > wait) wait = backoff;
+        if (wait > const Duration(seconds: 30)) {
+          wait = const Duration(seconds: 30);
+        }
+      }
+      final sleepFor = wait > remaining ? remaining : wait;
       await Future<void>.delayed(sleepFor);
     }
     if (stale()) return false;

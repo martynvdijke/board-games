@@ -770,8 +770,8 @@ func (m *Manager) CleanupSessions(ctx context.Context) error {
 	if _, err := m.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now); err != nil {
 		return err
 	}
-	_, err := m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE expires_at < ?`, now)
-	return err
+	m.cleanupDeviceAuthorizations(ctx)
+	return nil
 }
 
 // RequireCSRF protects unsafe cookie-authenticated requests.

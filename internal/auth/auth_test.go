@@ -700,8 +700,13 @@ func TestDeviceAuthorizationStartShapeAndHashedStorage(t *testing.T) {
 	if start.DeviceCode == "" || len(start.DeviceCode) < 32 {
 		t.Fatalf("device code too short: %q", start.DeviceCode)
 	}
-	if len(start.UserCode) != 9 || start.UserCode[4] != '-' {
-		t.Fatalf("user code shape = %q, want XXXX-XXXX", start.UserCode)
+	if len(start.UserCode) != 6 {
+		t.Fatalf("user code shape = %q, want 6 characters without a dash", start.UserCode)
+	}
+	for _, r := range start.UserCode {
+		if !strings.ContainsRune(deviceUserCodeAlphabet, r) {
+			t.Fatalf("user code %q uses a character outside the pairing alphabet", start.UserCode)
+		}
 	}
 	if start.ExpiresIn != 600 || start.Interval != 2 {
 		t.Fatalf("expires_in=%d interval=%d, want 600/2", start.ExpiresIn, start.Interval)
@@ -714,7 +719,7 @@ func TestDeviceAuthorizationStartShapeAndHashedStorage(t *testing.T) {
 		t.Fatalf("verification_uri_complete = %q", start.VerificationURIComplete)
 	}
 	var storedHash, expiresAt, ip, ua string
-	if err := m.db.QueryRow(`SELECT device_code_hash,expires_at,ip,user_agent FROM device_authorizations WHERE user_code=?`, start.UserCode).
+	if err := m.db.QueryRow(`SELECT device_code_hash,expires_at,ip,user_agent FROM device_authorizations WHERE user_code=?`, hashToken(start.UserCode)).
 		Scan(&storedHash, &expiresAt, &ip, &ua); err != nil {
 		t.Fatal(err)
 	}
@@ -820,7 +825,7 @@ func TestDeviceAuthorizationExpiredAndInvalid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), start.UserCode); err != nil {
+	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), hashToken(start.UserCode)); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.ApproveDeviceAuthorization(ctx, u.ID, start.UserCode); !errors.Is(err, ErrNotFound) {
@@ -830,7 +835,7 @@ func TestDeviceAuthorizationExpiredAndInvalid(t *testing.T) {
 		t.Fatalf("expired poll = %v, want ErrDeviceExpired", err)
 	}
 	var n int
-	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, start.UserCode).Scan(&n); err != nil {
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, hashToken(start.UserCode)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -901,8 +906,15 @@ func TestDeviceAuthorizationDenyAndLookup(t *testing.T) {
 	if err := m.DenyDeviceAuthorization(ctx, "someone", start.UserCode); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second deny = %v, want ErrNotFound", err)
 	}
-	if _, err := m.GetDeviceRequest(ctx, start.UserCode); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("lookup after deny = %v, want ErrNotFound", err)
+	deniedReq, err := m.GetDeviceRequest(ctx, start.UserCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deniedReq.State != "denied" {
+		t.Fatalf("lookup after deny state = %q, want denied", deniedReq.State)
+	}
+	if _, err := m.PollDeviceAuthorization(ctx, start.DeviceCode); !errors.Is(err, ErrDeviceDenied) {
+		t.Fatalf("poll after deny = %v, want ErrDeviceDenied", err)
 	}
 	// An approved request cannot be denied.
 	start2, err := m.StartDeviceAuthorization(ctx, "", "")
@@ -918,6 +930,53 @@ func TestDeviceAuthorizationDenyAndLookup(t *testing.T) {
 	}
 }
 
+func TestDeviceUserCodeValidationAndLegacyOverlap(t *testing.T) {
+	ctx := context.Background()
+	if _, _, ok := normalizeUserCode("K7M4QX"); !ok {
+		t.Fatal("valid 6-character code rejected")
+	}
+	if _, _, ok := normalizeUserCode("k7m 4qx"); !ok {
+		t.Fatal("6-character code with spaces/lowercase rejected")
+	}
+	if _, _, ok := normalizeUserCode("k7m-4qx"); !ok {
+		t.Fatal("6-character code with dash rejected")
+	}
+	for _, bad := range []string{"K7M4Q", "K7M4QXX", "IIIIII", "OOOOOO", "000000", "111111", "ABC12"} {
+		if _, _, ok := normalizeUserCode(bad); ok {
+			t.Errorf("malformed code %q accepted", bad)
+		}
+	}
+
+	m, u := testManager(t)
+	// Seed a legacy 8-character row exactly as the previous release stored it.
+	now := db.Now()
+	if _, err := m.db.Exec(`INSERT INTO device_authorizations(device_code_hash,user_code,created_at,expires_at,ip,user_agent) VALUES(?,?,?,?,?,?)`,
+		hashToken("legacy-device-code"), "ABCD-EFGH", now, db.Timestamp(time.Now().UTC().Add(DeviceCodeTTL)), "203.0.113.4", "Old App"); err != nil {
+		t.Fatal(err)
+	}
+	req, err := m.GetDeviceRequest(ctx, "abcd-efgh")
+	if err != nil {
+		t.Fatalf("legacy lookup: %v", err)
+	}
+	if req.State != "pending" || req.UserCode != "ABCD-EFGH" {
+		t.Fatalf("legacy request = %+v", req)
+	}
+	if err := m.ApproveDeviceAuthorization(ctx, u.ID, "abcd efgh"); err != nil {
+		t.Fatalf("legacy approve: %v", err)
+	}
+	tok, err := m.PollDeviceAuthorization(ctx, "legacy-device-code")
+	if err != nil || tok.Token == "" {
+		t.Fatalf("legacy poll: %v", err)
+	}
+	var method string
+	if err := m.db.QueryRow(`SELECT auth_method FROM sessions WHERE token_hash=?`, hashToken(tok.Token)).Scan(&method); err != nil {
+		t.Fatal(err)
+	}
+	if method != "device" {
+		t.Fatalf("auth_method = %q, want device", method)
+	}
+}
+
 func TestDeviceAuthorizationCleanupRemovesExpiredRows(t *testing.T) {
 	m, u := testManager(t)
 	ctx := context.Background()
@@ -929,7 +988,7 @@ func TestDeviceAuthorizationCleanupRemovesExpiredRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), expired.UserCode); err != nil {
+	if _, err := m.db.Exec(`UPDATE device_authorizations SET expires_at=? WHERE user_code=?`, db.Timestamp(time.Now().UTC().Add(-time.Minute)), hashToken(expired.UserCode)); err != nil {
 		t.Fatal(err)
 	}
 	// An expired session row is also removed by the same cleanup call.
@@ -945,10 +1004,10 @@ func TestDeviceAuthorizationCleanupRemovesExpiredRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var expiredN, liveN, sessionsN int
-	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, expired.UserCode).Scan(&expiredN); err != nil {
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, hashToken(expired.UserCode)).Scan(&expiredN); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, live.UserCode).Scan(&liveN); err != nil {
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM device_authorizations WHERE user_code=?`, hashToken(live.UserCode)).Scan(&liveN); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessionsN); err != nil {

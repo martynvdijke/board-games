@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_controller.dart';
+import '../auth/device_pairing.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
@@ -57,6 +59,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     setState(() => _ssoAction = 'cancel');
     await ref.read(authControllerProvider.notifier).cancelSso();
     if (mounted) setState(() => _ssoAction = null);
+  }
+
+  Future<void> _copySsoCode() async {
+    final code = ref.read(authControllerProvider).ssoUserCode;
+    if (code.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: code));
+    if (mounted) showShelfSnack(context, 'Code copied');
   }
 
   Future<void> _connect() async {
@@ -292,9 +301,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                             if (auth.ssoWaiting)
                               _SsoWaitingCard(
                                 userCode: auth.ssoUserCode,
+                                verificationUri: auth.ssoVerificationBaseUrl,
                                 busy: _ssoAction != null,
                                 openingBrowser: _ssoAction == 'open',
                                 onOpenBrowser: _openSsoBrowser,
+                                onCopyCode: _copySsoCode,
                                 onCancel: _cancelSso,
                               )
                             else
@@ -314,7 +325,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                           Icons.verified_user_outlined,
                                           size: 20,
                                         ),
-                                  label: const Text('Sign in with SSO'),
+                                  label: const Text('Sign in with code'),
                                 ),
                               ),
                             if (auth.error.isNotEmpty) ...[
@@ -437,7 +448,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
-                                      'SSO signs in with your account on this server. The app stays signed in while you use it, or for up to 90 days between visits. Review or revoke devices on the web under Settings → Where you\'re signed in. To use a personal API token instead, create one under Settings → API tokens; it is kept in Android secure storage and sent only to your own server.',
+                                      'Sign in with a 6-character code shown in the app: open the verification page on a signed-in phone or computer and approve the request. The app stays signed in while you use it, or for up to 90 days between visits. Review or revoke devices on the web under Settings → Where you\'re signed in. To use a personal API token instead, create one under Settings → API tokens; it is kept in Android secure storage and sent only to your own server.',
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodySmall
@@ -468,22 +479,29 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 class _SsoWaitingCard extends StatelessWidget {
   const _SsoWaitingCard({
     required this.userCode,
+    required this.verificationUri,
     required this.busy,
     required this.openingBrowser,
     required this.onOpenBrowser,
+    required this.onCopyCode,
     required this.onCancel,
   });
 
   final String userCode;
+  final String verificationUri;
   final bool busy;
   final bool openingBrowser;
   final VoidCallback onOpenBrowser;
+  final VoidCallback onCopyCode;
   final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final instruction = verificationUri.isEmpty
+        ? 'Open the verification page on a signed-in phone or computer and enter this code.'
+        : 'On a signed-in phone or computer, open $verificationUri and enter this code.';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -505,7 +523,7 @@ class _SsoWaitingCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Approve sign-in in your browser',
+                  'Approve this sign-in',
                   style: textTheme.titleMedium,
                 ),
               ),
@@ -513,7 +531,7 @@ class _SsoWaitingCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'We opened your browser. Approve the request there, then come back — this screen updates by itself.',
+            instruction,
             style: textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
               height: 1.45,
@@ -540,10 +558,11 @@ class _SsoWaitingCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   SelectableText(
-                    userCode,
+                    formatPairingCode(userCode),
                     style: textTheme.titleLarge?.copyWith(
-                      fontSize: 24,
-                      letterSpacing: 3.2,
+                      fontFamily: 'monospace',
+                      fontSize: 28,
+                      letterSpacing: 4.0,
                       fontWeight: FontWeight.w700,
                       color: scheme.onSurface,
                     ),
@@ -567,7 +586,12 @@ class _SsoWaitingCard extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.open_in_browser_outlined, size: 18),
-                label: const Text('Open browser again'),
+                label: const Text('Open browser'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy || userCode.isEmpty ? null : onCopyCode,
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: const Text('Copy code'),
               ),
               TextButton(
                 onPressed: busy ? null : onCancel,

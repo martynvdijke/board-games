@@ -12,11 +12,20 @@ are `read`, `write`, and `trmnl`. A `write` token also grants read access; a
 `trmnl` token is intentionally limited to the feed.
 
 The Android app signs in through the server's SSO using the public device
-authorization endpoints (`POST /auth/device/start` and
-`POST /auth/device/token`). The resulting bearer token is a session token with
-the `SESSION_TTL` lifetime (90 days by default, sliding while active), the
-`read`, `write` and `trmnl` scopes, and appears under **Settings → Where you're
-signed in** on the web where it can be revoked.
+pairing endpoints (`POST /api/v1/auth/device/start` and
+`POST /api/v1/auth/device/token`, with flat spec aliases at
+`POST /auth/device/start` and `POST /auth/device/poll`). Starting returns a
+6-character uppercase user code (alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`,
+no dash on the wire, e.g. `K7M4QX`) plus verification URLs. The user opens
+`/auth/device` on a signed-in browser, enters the code (or follows
+`verification_uri_complete`), and approves or cancels; legacy 8-character
+`XXXX-XXXX` codes remain accepted during the overlap window. The resulting
+bearer token is a session token with the `SESSION_TTL` lifetime (90 days by
+default, sliding while active), the `read`, `write` and `trmnl` scopes, and
+appears under **Settings → Where you're signed in** on the web where it can be
+revoked. Polling an approved request consumes it atomically, so the device code
+works exactly once; pending, denied, expired and unknown codes return distinct
+400 error codes.
 
 The live OpenAPI 3.1 document is at `/api/openapi.json`; a browsable reference
 is at `/api/docs`.
@@ -55,8 +64,8 @@ List endpoints take `limit` (1–100, default 24) and `offset` (≥0):
 
 | Method | Path | Scope | Notes |
 | --- | --- | --- | --- |
-| POST | `/auth/device/start` | public | Start Android SSO device login; returns `device_code`, `user_code` and verification URLs |
-| POST | `/auth/device/token` | public | Poll an approved device login for a bearer session token |
+| POST | `/auth/device/start` | public | Start device pairing login; returns `device_code`, 6-character `user_code` and verification URLs (rate limited per IP) |
+| POST | `/auth/device/token` | public | Poll an approved device pairing login for a bearer session token; consumes the request once |
 | GET | `/auth/config` | public | Demo availability and whether SSO is enabled |
 | GET | `/me` | read | Current user and token scopes |
 | GET | `/me/export` | read | JSON copy of profile, settings, shelf, plays and token metadata |

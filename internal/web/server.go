@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"boardgames/internal/account"
@@ -19,6 +20,7 @@ import (
 	"boardgames/internal/loans"
 	"boardgames/internal/plays"
 	"boardgames/internal/push"
+	"boardgames/internal/ratelimit"
 	"boardgames/internal/trmnl"
 	"boardgames/internal/venues"
 	"boardgames/internal/yearreview"
@@ -41,6 +43,11 @@ type Handler struct {
 	SetupMediaDir  string
 	DB             *sql.DB
 	MetricsHandler http.Handler
+
+	deviceLimitMu  sync.Mutex
+	deviceStartLim *ratelimit.Limiter
+	devicePollLim  *ratelimit.Limiter
+	deviceFails    *attemptLimiter
 }
 
 type Page struct {
@@ -299,6 +306,9 @@ func (h *Handler) Routes() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/s/", h.securityHeaders(public))
+	// Spec-shaped public JSON endpoints bypass session loading and CSRF.
+	root.Handle("POST /auth/device/start", h.securityHeaders(http.HandlerFunc(h.deviceStartJSON)))
+	root.Handle("POST /auth/device/poll", h.securityHeaders(http.HandlerFunc(h.devicePollJSON)))
 	root.Handle("/", h.Auth.LoadSession(h.securityHeaders(h.Auth.RequireCSRF(mux))))
 	return root
 }
