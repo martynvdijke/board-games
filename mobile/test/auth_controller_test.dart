@@ -386,6 +386,70 @@ void main() {
     expect(state.ssoVerificationUrl, isEmpty);
     expect(state.error, contains('expired'));
   });
+  test('signInWithSso stops on access_denied', () async {
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/v1/auth/config') {
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'demo': {'enabled': false},
+              'sso': {'enabled': true},
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/api/v1/auth/device/start') {
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'device_code': 'dev-1',
+              'user_code': 'K7M4QX',
+              'verification_uri': 'https://shelf.example.com/auth/device',
+              'verification_uri_complete':
+                  'https://shelf.example.com/auth/device?code=K7M4QX',
+              'expires_in': 600,
+              'interval': 1,
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'error': {'code': 'access_denied', 'message': 'Denied.'},
+        }),
+        400,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    final storage = _FakeAuthStorage();
+    final container = ProviderContainer(
+      overrides: [authStorageProvider.overrideWithValue(storage)],
+    );
+    addTearDown(container.dispose);
+    container.read(authControllerProvider);
+    await Future<void>.delayed(Duration.zero);
+
+    final ok = await container
+        .read(authControllerProvider.notifier)
+        .signInWithSso(
+          'shelf.example.com',
+          client: client,
+          launch: (_) async => true,
+          pollInterval: const Duration(milliseconds: 1),
+        );
+
+    expect(ok, isFalse);
+    final state = container.read(authControllerProvider);
+    expect(state.status, AuthStatus.unauthenticated);
+    expect(state.ssoWaiting, isFalse);
+    expect(state.ssoUserCode, isEmpty);
+    expect(state.error, contains('cancelled'));
+    expect(storage.savedToken, isNull);
+  });
 }
 
 class _FakeAuthStorage extends AuthStorage {

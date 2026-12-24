@@ -27,6 +27,7 @@ import (
 	"boardgames/internal/observability"
 	"boardgames/internal/plays"
 	"boardgames/internal/push"
+	"boardgames/internal/ratelimit"
 	"boardgames/internal/trmnl"
 	"boardgames/internal/venues"
 )
@@ -49,6 +50,10 @@ type Handler struct {
 	// notify chain so an admin test send reports its counts.
 	PushNotifier *push.Notifier
 	DB           *sql.DB
+
+	deviceStartLimiter *ratelimit.Limiter
+	deviceStartBurst   *ratelimit.Limiter
+	devicePollLimiter  *ratelimit.Limiter
 }
 
 // NewHandler assembles an API handler from its dependencies. cmd/server and
@@ -70,6 +75,10 @@ func NewHandler(cfg *config.Config, authManager *auth.Manager, accountService *a
 		Push:         pushStore,
 		PushNotifier: pushNotifier,
 		DB:           database,
+
+		deviceStartLimiter: ratelimit.New(),
+		deviceStartBurst:   ratelimit.New(),
+		devicePollLimiter:  ratelimit.New(),
 	}
 }
 
@@ -82,8 +91,10 @@ func (h *Handler) Routes() http.Handler {
 	mux.Handle("GET /v1/auth/config", h.rateLimit(http.HandlerFunc(h.authConfig)))
 	// Device authorization for the Android companion: the app has no token
 	// yet, so both the start and poll endpoints are public and rate limited.
-	mux.Handle("POST /v1/auth/device/start", h.rateLimit(http.HandlerFunc(h.deviceStart)))
-	mux.Handle("POST /v1/auth/device/token", h.rateLimit(http.HandlerFunc(h.deviceToken)))
+	// Those handlers apply their own tighter per-IP limits instead of the generic
+	// /v1 rate limit.
+	mux.HandleFunc("POST /v1/auth/device/start", h.deviceStart)
+	mux.HandleFunc("POST /v1/auth/device/token", h.deviceToken)
 	// Public telemetry discovery so the companion app can resolve its OTLP
 	// exporter at runtime instead of at build time. Exposure is limited to an
 	// endpoint URL and feature flags; the endpoint itself must be reachable

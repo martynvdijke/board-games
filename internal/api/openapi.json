@@ -1129,7 +1129,7 @@
           "Account"
         ],
         "summary": "Start device authorization",
-        "description": "Begins an SSO device login for the Android companion. The app opens verification_uri_complete in the system browser and polls /auth/device/token. Responses are never cached.",
+        "description": "Begins an SSO device pairing login for the Android companion. Returns a 6-character user code (uppercase, no dash on the wire) and verification URLs; the app polls /auth/device/token. Responses are never cached.",
         "security": [],
         "requestBody": {
           "required": false,
@@ -1164,7 +1164,7 @@
                         },
                         "user_code": {
                           "type": "string",
-                          "description": "Short code formatted XXXX-XXXX."
+                          "description": "Six-character uppercase pairing code without a dash, for example K7M4QX."
                         },
                         "verification_uri": {
                           "type": "string"
@@ -1282,7 +1282,7 @@
             }
           },
           "400": {
-            "description": "Pending, expired or invalid device authorization",
+            "description": "Pending, denied, expired or invalid device authorization",
             "content": {
               "application/json": {
                 "schema": {
@@ -1295,6 +1295,7 @@
                           "type": "string",
                           "enum": [
                             "authorization_pending",
+                            "access_denied",
                             "expired_token",
                             "invalid_grant",
                             "invalid_request"

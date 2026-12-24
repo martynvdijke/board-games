@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import '../auth/device_pairing.dart';
 import '../telemetry/telemetry.dart';
 import 'api_exception.dart';
 import 'models.dart';
@@ -129,54 +130,14 @@ class ApiClient {
     String deviceName = 'The Shelf Android',
     http.Client? client,
   }) async {
-    final baseUrl = normalizeServerUrl(rawServerUrl);
-    if (baseUrl.isEmpty) {
-      throw const ApiException('Enter your shelf address to sign in.');
-    }
-    final span = Telemetry.instance.beginSpan(
-      'HTTP POST /auth/device/start',
-      attributes: {
-        'http.request.method': 'POST',
-        'url.path': '/api/v1/auth/device/start',
-        'shelf.api': true,
-      },
-      kind: 3,
+    final pairing = DevicePairingClient(
+      serverUrl: rawServerUrl,
+      client: client,
     );
-    final httpClient = client ?? http.Client();
     try {
-      final request =
-          http.Request('POST', Uri.parse('$baseUrl/api/v1/auth/device/start'))
-            ..headers.addAll({
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-              'traceparent': span.traceparent,
-            })
-            ..body = jsonEncode({'device_name': deviceName});
-      final streamed = await httpClient
-          .send(request)
-          .timeout(const Duration(seconds: 25));
-      final response = await http.Response.fromStream(streamed);
-      final decoded = _decode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final error = asMap(decoded['error']);
-        throw ApiException(
-          stringOf(error, 'message', 'Could not start SSO sign-in. Try again.'),
-          statusCode: response.statusCode,
-          code: stringOf(error, 'code', 'request_failed'),
-        );
-      }
-      span.end(httpStatus: response.statusCode);
-      return DeviceAuthStart.fromJson(asMap(decoded['data']));
-    } on ApiException catch (error) {
-      span.end(httpStatus: error.statusCode, failure: error);
-      rethrow;
-    } catch (error) {
-      span.end(failure: error);
-      throw const ApiException(
-        'Could not reach the server. Check the URL and your connection.',
-      );
+      return await pairing.start(deviceName: deviceName);
     } finally {
-      if (client == null) httpClient.close();
+      pairing.close();
     }
   }
 
@@ -187,59 +148,44 @@ class ApiClient {
     String deviceCode, {
     http.Client? client,
   }) async {
-    final baseUrl = normalizeServerUrl(rawServerUrl);
-    if (baseUrl.isEmpty) {
-      throw const ApiException('Enter your shelf address to sign in.');
-    }
-    final span = Telemetry.instance.beginSpan(
-      'HTTP POST /auth/device/token',
-      attributes: {
-        'http.request.method': 'POST',
-        'url.path': '/api/v1/auth/device/token',
-        'shelf.api': true,
-      },
-      kind: 3,
+    final pairing = DevicePairingClient(
+      serverUrl: rawServerUrl,
+      client: client,
     );
-    final httpClient = client ?? http.Client();
     try {
-      final request =
-          http.Request('POST', Uri.parse('$baseUrl/api/v1/auth/device/token'))
-            ..headers.addAll({
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-              'traceparent': span.traceparent,
-            })
-            ..body = jsonEncode({'device_code': deviceCode});
-      final streamed = await httpClient
-          .send(request)
-          .timeout(const Duration(seconds: 25));
-      final response = await http.Response.fromStream(streamed);
-      final decoded = _decode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        final error = asMap(decoded['error']);
-        throw ApiException(
-          stringOf(error, 'message', 'Sign-in is still pending.'),
-          statusCode: response.statusCode,
-          code: stringOf(error, 'code', 'request_failed'),
-        );
+      final result = await pairing.poll(deviceCode);
+      switch (result) {
+        case PairingApproved approved:
+          return approved.token;
+        case PairingPending pending:
+          throw ApiException(
+            pending.message,
+            statusCode: 400,
+            code: 'authorization_pending',
+          );
+        case PairingSlowDown slow:
+          throw ApiException(slow.message, statusCode: 400, code: 'slow_down');
+        case PairingAccessDenied denied:
+          throw ApiException(
+            denied.message,
+            statusCode: 400,
+            code: 'access_denied',
+          );
+        case PairingExpired expired:
+          throw ApiException(
+            expired.message,
+            statusCode: 400,
+            code: 'expired_token',
+          );
+        case PairingInvalidGrant invalid:
+          throw ApiException(
+            invalid.message,
+            statusCode: 400,
+            code: 'invalid_grant',
+          );
       }
-      final data = asMap(decoded['data']);
-      final token = stringOf(data, 'token');
-      if (token.isEmpty) {
-        throw const ApiException('The server returned no sign-in token.');
-      }
-      span.end(httpStatus: response.statusCode);
-      return token;
-    } on ApiException catch (error) {
-      span.end(httpStatus: error.statusCode, failure: error);
-      rethrow;
-    } catch (error) {
-      span.end(failure: error);
-      throw const ApiException(
-        'Could not reach the server. Check the URL and your connection.',
-      );
     } finally {
-      if (client == null) httpClient.close();
+      pairing.close();
     }
   }
 

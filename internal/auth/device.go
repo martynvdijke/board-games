@@ -23,12 +23,19 @@ const (
 )
 
 const (
-	deviceUserCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-	deviceUserCodeLen      = 8
+	// deviceUserCodeAlphabet excludes visually ambiguous characters (I, O, 0,
+	// 1) and is exactly 32 symbols so random selection stays unbiased.
+	deviceUserCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	deviceUserCodeLen      = 6
+	// legacyDeviceUserCodeLen is the pre-pairing 8-character code length. Old
+	// codes stay acceptable during the overlap window and are stored with a
+	// dash between the two groups.
+	legacyDeviceUserCodeLen = 8
 )
 
 var (
 	ErrDevicePending = errors.New("device authorization pending")
+	ErrDeviceDenied  = errors.New("device authorization denied")
 	ErrDeviceExpired = errors.New("device authorization expired")
 	ErrDeviceInvalid = errors.New("device authorization invalid")
 )
@@ -44,12 +51,15 @@ type DeviceStart struct {
 }
 
 // DeviceRequest describes a pending or completed request as shown on the
-// browser approval page. State is "pending", "approved", or "expired".
+// browser approval page. State is "pending", "approved", "denied", "expired"
+// or "invalid".
 type DeviceRequest struct {
 	UserCode  string
 	Device    string
-	State     string
+	IP        string
+	CreatedAt string
 	ExpiresAt string
+	State     string
 }
 
 // DeviceToken is the bearer session issued once the browser approves a request.
@@ -59,35 +69,47 @@ type DeviceToken struct {
 	User      *User
 }
 
-// normalizeUserCode canonicalises user-entered codes: uppercase, alphanumeric
-// only, and a dash in the middle of the 8-character code.
-func normalizeUserCode(raw string) string {
+// normalizeUserCode canonicalises user-entered codes: uppercase, spaces, dashes
+// and underscores stripped. A 6-character code is returned in wire form
+// (K7M4QX); a legacy 8-character code is returned grouped (ABCD-EFGH). The
+// second return value reports whether the code is in the legacy format.
+func normalizeUserCode(raw string) (string, bool, bool) {
 	var b strings.Builder
 	for _, r := range strings.ToUpper(raw) {
-		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	code := b.String()
-	if len(code) == deviceUserCodeLen {
-		return code[:4] + "-" + code[4:]
-	}
-	return code
-}
-
-func validUserCode(normalized string) bool {
-	if len(normalized) != deviceUserCodeLen+1 || normalized[4] != '-' {
-		return false
-	}
-	for i, r := range normalized {
-		if i == 4 {
+		switch r {
+		case ' ', '\t', '\r', '\n', '-', '_':
 			continue
 		}
-		if !strings.ContainsRune(deviceUserCodeAlphabet, r) {
+		b.WriteRune(r)
+	}
+	code := b.String()
+	if len(code) == deviceUserCodeLen && allInAlphabet(code, deviceUserCodeAlphabet) {
+		return code, false, true
+	}
+	if len(code) == legacyDeviceUserCodeLen && allInAlphabet(code, deviceUserCodeAlphabet) {
+		return code[:4] + "-" + code[4:], true, true
+	}
+	return code, false, false
+}
+
+func allInAlphabet(s, alphabet string) bool {
+	for _, r := range s {
+		if !strings.ContainsRune(alphabet, r) {
 			return false
 		}
 	}
 	return true
+}
+
+// userCodeKeys returns the stored forms that can identify a normalized code.
+// New rows store only the SHA-256 hash; legacy rows stored the plaintext
+// grouped code (and, briefly, the ungrouped form).
+func userCodeKeys(normalized string, legacy bool) []string {
+	keys := []string{hashToken(normalized)}
+	if legacy {
+		keys = append(keys, normalized, strings.ReplaceAll(normalized, "-", ""))
+	}
+	return keys
 }
 
 func generateUserCode() (string, error) {
@@ -100,61 +122,104 @@ func generateUserCode() (string, error) {
 		}
 		b.WriteByte(deviceUserCodeAlphabet[n.Int64()])
 	}
-	code := b.String()
-	return code[:4] + "-" + code[4:], nil
+	return b.String(), nil
+}
+
+// cleanupDeviceAuthorizations removes expired requests and prunes terminal
+// (consumed, denied or approved) rows once their usefulness has passed.
+func (m *Manager) cleanupDeviceAuthorizations(ctx context.Context) {
+	_, _ = m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE expires_at < ?`, db.Now())
+	m.pruneTerminalDeviceAuthorizations(ctx)
+}
+
+func (m *Manager) pruneTerminalDeviceAuthorizations(ctx context.Context) {
+	cutoff := db.Timestamp(time.Now().UTC().Add(-24 * time.Hour))
+	_, _ = m.db.ExecContext(ctx, `DELETE FROM device_authorizations
+		WHERE (consumed_at IS NOT NULL OR denied_at IS NOT NULL) AND created_at < ?`, cutoff)
 }
 
 // StartDeviceAuthorization creates a pending device login request. The raw
-// device code is returned once and only its hash is stored.
+// device code and user code are returned once; only their hashes are stored.
 func (m *Manager) StartDeviceAuthorization(ctx context.Context, ip, deviceName string) (*DeviceStart, error) {
+	m.cleanupDeviceAuthorizations(ctx)
 	deviceCode, err := randomString(32)
 	if err != nil {
 		return nil, err
 	}
-	userCode, err := generateUserCode()
-	if err != nil {
+	now := time.Now().UTC()
+	var userCode string
+	var inserted bool
+	for attempt := 0; attempt < 3; attempt++ {
+		userCode, err = generateUserCode()
+		if err != nil {
+			return nil, err
+		}
+		res, execErr := m.db.ExecContext(ctx, `INSERT INTO device_authorizations(device_code_hash,user_code,created_at,expires_at,ip,user_agent) VALUES(?,?,?,?,?,?)`,
+			hashToken(deviceCode), hashToken(userCode), db.Timestamp(now), db.Timestamp(now.Add(DeviceCodeTTL)),
+			truncate(ip, 100), truncate(deviceName, 300))
+		if execErr == nil {
+			_, _ = res.RowsAffected()
+			inserted = true
+			break
+		}
+		err = execErr
+		// A collision on the unique user code hash is the only recoverable
+		// failure; retry with a fresh code. Any other error is returned below.
+		if !strings.Contains(strings.ToLower(execErr.Error()), "unique") {
+			return nil, execErr
+		}
+	}
+	if !inserted {
 		return nil, err
 	}
-	now := time.Now().UTC()
 	verificationURI := strings.TrimRight(m.cfg.BaseURL, "/") + "/auth/device"
-	start := &DeviceStart{
+	return &DeviceStart{
 		DeviceCode:              deviceCode,
 		UserCode:                userCode,
 		VerificationURI:         verificationURI,
 		VerificationURIComplete: verificationURI + "?code=" + url.QueryEscape(userCode),
 		ExpiresIn:               int(DeviceCodeTTL.Seconds()),
 		Interval:                DevicePollInterval,
+	}, nil
+}
+
+func inPlaceholders(keys []string) (string, []any) {
+	parts := make([]string, len(keys))
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		parts[i] = "?"
+		args[i] = k
 	}
-	_, err = m.db.ExecContext(ctx, `INSERT INTO device_authorizations(device_code_hash,user_code,created_at,expires_at,ip,user_agent) VALUES(?,?,?,?,?,?)`,
-		hashToken(deviceCode), userCode, db.Timestamp(now), db.Timestamp(now.Add(DeviceCodeTTL)),
-		truncate(ip, 100), truncate(deviceName, 300))
-	if err != nil {
-		return nil, err
-	}
-	return start, nil
+	return strings.Join(parts, ","), args
 }
 
 // GetDeviceRequest looks up a request by its human-readable code. Unknown or
 // malformed codes yield ErrNotFound; an expired row reports State "expired".
 func (m *Manager) GetDeviceRequest(ctx context.Context, userCode string) (*DeviceRequest, error) {
-	code := normalizeUserCode(userCode)
-	if !validUserCode(code) {
+	code, legacy, ok := normalizeUserCode(userCode)
+	if !ok {
 		return nil, ErrNotFound
 	}
+	keys := userCodeKeys(code, legacy)
+	placeholders, args := inPlaceholders(keys)
 	var req DeviceRequest
-	var userID, approvedAt, consumedAt sql.NullString
-	err := m.db.QueryRowContext(ctx, `SELECT user_code,user_agent,expires_at,user_id,approved_at,consumed_at
-		FROM device_authorizations WHERE user_code=?`, code).
-		Scan(&req.UserCode, &req.Device, &req.ExpiresAt, &userID, &approvedAt, &consumedAt)
+	var userID, approvedAt, deniedAt, consumedAt sql.NullString
+	query := `SELECT user_code,user_agent,ip,created_at,expires_at,user_id,approved_at,denied_at,consumed_at
+		FROM device_authorizations WHERE user_code IN (` + placeholders + `)`
+	err := m.db.QueryRowContext(ctx, query, args...).
+		Scan(&req.UserCode, &req.Device, &req.IP, &req.CreatedAt, &req.ExpiresAt, &userID, &approvedAt, &deniedAt, &consumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	req.UserCode = code
 	switch {
 	case req.ExpiresAt < db.Now():
 		req.State = "expired"
+	case deniedAt.Valid && deniedAt.String != "":
+		req.State = "denied"
 	case approvedAt.Valid && approvedAt.String != "":
 		// An approved request stays approved even after the app has consumed
 		// it, so the browser tab can still show the success state on refresh.
@@ -168,14 +233,18 @@ func (m *Manager) GetDeviceRequest(ctx context.Context, userCode string) (*Devic
 // ApproveDeviceAuthorization binds a pending request to the signed-in user.
 // Approving an already-approved request for the same user is idempotent.
 func (m *Manager) ApproveDeviceAuthorization(ctx context.Context, userID, userCode string) error {
-	code := normalizeUserCode(userCode)
-	if !validUserCode(code) {
+	code, legacy, ok := normalizeUserCode(userCode)
+	if !ok {
 		return ErrNotFound
 	}
+	keys := userCodeKeys(code, legacy)
+	placeholders, args := inPlaceholders(keys)
 	now := db.Now()
+	updateArgs := append([]any{userID, now}, args...)
+	updateArgs = append(updateArgs, now)
 	res, err := m.db.ExecContext(ctx, `UPDATE device_authorizations SET user_id=?, approved_at=?
-		WHERE user_code=? AND expires_at>=? AND consumed_at IS NULL AND approved_at IS NULL`,
-		userID, now, code, now)
+		WHERE user_code IN (`+placeholders+`) AND user_id IS NULL AND approved_at IS NULL AND denied_at IS NULL
+		AND consumed_at IS NULL AND expires_at>=?`, updateArgs...)
 	if err != nil {
 		return err
 	}
@@ -186,33 +255,44 @@ func (m *Manager) ApproveDeviceAuthorization(ctx context.Context, userID, userCo
 	// request is still live; everything else is treated as not found.
 	var existingUser sql.NullString
 	var expiresAt string
-	var approvedAt sql.NullString
-	var consumedAt sql.NullString
-	err = m.db.QueryRowContext(ctx, `SELECT user_id,expires_at,approved_at,consumed_at FROM device_authorizations WHERE user_code=?`, code).
-		Scan(&existingUser, &expiresAt, &approvedAt, &consumedAt)
+	var approvedAt, deniedAt, consumedAt sql.NullString
+	query := `SELECT user_id,expires_at,approved_at,denied_at,consumed_at FROM device_authorizations WHERE user_code IN (` + placeholders + `)`
+	err = m.db.QueryRowContext(ctx, query, args...).
+		Scan(&existingUser, &expiresAt, &approvedAt, &deniedAt, &consumedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if existingUser.Valid && existingUser.String == userID && approvedAt.Valid && approvedAt.String != "" && !consumedAt.Valid && expiresAt >= now {
+	if existingUser.Valid && existingUser.String == userID &&
+		approvedAt.Valid && approvedAt.String != "" &&
+		!(deniedAt.Valid && deniedAt.String != "") &&
+		!(consumedAt.Valid && consumedAt.String != "") &&
+		expiresAt >= now {
 		return nil
 	}
 	return ErrNotFound
 }
 
-// DenyDeviceAuthorization removes a pending request so the browser can cancel
-// a sign-in it did not approve.
+// DenyDeviceAuthorization marks a pending request as denied so the app's poll
+// stops waiting and reports access_denied.
 func (m *Manager) DenyDeviceAuthorization(ctx context.Context, userID, userCode string) error {
-	code := normalizeUserCode(userCode)
-	if !validUserCode(code) {
+	code, legacy, ok := normalizeUserCode(userCode)
+	if !ok {
 		return ErrNotFound
 	}
 	// userID is accepted for symmetry with ApproveDeviceAuthorization and to
 	// keep callers scoped; pending rows have no owner yet.
 	_ = userID
-	res, err := m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE user_code=? AND approved_at IS NULL AND consumed_at IS NULL`, code)
+	keys := userCodeKeys(code, legacy)
+	placeholders, args := inPlaceholders(keys)
+	now := db.Now()
+	updateArgs := append([]any{now}, args...)
+	updateArgs = append(updateArgs, now)
+	res, err := m.db.ExecContext(ctx, `UPDATE device_authorizations SET denied_at=?
+		WHERE user_code IN (`+placeholders+`) AND approved_at IS NULL AND denied_at IS NULL
+		AND consumed_at IS NULL AND expires_at>=?`, updateArgs...)
 	if err != nil {
 		return err
 	}
@@ -225,15 +305,14 @@ func (m *Manager) DenyDeviceAuthorization(ctx context.Context, userID, userCode 
 // PollDeviceAuthorization exchanges an approved device code for a fresh bearer
 // session token. Each approved request can be consumed only once.
 func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string) (*DeviceToken, error) {
+	m.pruneTerminalDeviceAuthorizations(ctx)
 	hash := hashToken(deviceCode)
-	var userID sql.NullString
-	var approvedAt sql.NullString
-	var consumedAt sql.NullString
+	var userID, approvedAt, deniedAt, consumedAt sql.NullString
 	var expiresAt string
 	var ip, userAgent string
-	err := m.db.QueryRowContext(ctx, `SELECT user_id,approved_at,consumed_at,expires_at,ip,user_agent
+	err := m.db.QueryRowContext(ctx, `SELECT user_id,approved_at,denied_at,consumed_at,expires_at,ip,user_agent
 		FROM device_authorizations WHERE device_code_hash=?`, hash).
-		Scan(&userID, &approvedAt, &consumedAt, &expiresAt, &ip, &userAgent)
+		Scan(&userID, &approvedAt, &deniedAt, &consumedAt, &expiresAt, &ip, &userAgent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrDeviceInvalid
 	}
@@ -248,6 +327,9 @@ func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string
 	if expiresAt < now {
 		_, _ = m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE device_code_hash=?`, hash)
 		return nil, ErrDeviceExpired
+	}
+	if deniedAt.Valid && deniedAt.String != "" {
+		return nil, ErrDeviceDenied
 	}
 	if !approvedAt.Valid || approvedAt.String == "" || !userID.Valid || userID.String == "" {
 		return nil, ErrDevicePending
@@ -274,18 +356,40 @@ func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string
 		return nil, err
 	}
 	expires := nowTime.Add(m.cfg.SessionTTL)
+	tokenHash := hashToken(raw)
 	err = db.WithTx(ctx, m.db, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE device_authorizations SET consumed_at=?
-			WHERE device_code_hash=? AND consumed_at IS NULL AND approved_at IS NOT NULL`, now, hash)
+			WHERE device_code_hash=? AND user_id IS NOT NULL AND approved_at IS NOT NULL
+			AND denied_at IS NULL AND consumed_at IS NULL AND expires_at>=?`, now, hash, now)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrDeviceInvalid
 		}
-		return m.insertSession(ctx, tx, userID.String, hashToken(raw), csrf, ip, userAgent, nowTime, expires)
+		if err := m.insertSession(ctx, tx, userID.String, tokenHash, csrf, ip, userAgent, nowTime, expires); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET auth_method='device' WHERE token_hash=?`, tokenHash)
+		return err
 	})
 	if err != nil {
+		if errors.Is(err, ErrDeviceInvalid) {
+			// The row changed between the read and the consume. Inspect it once
+			// more so the caller gets the most accurate terminal error.
+			var denied, approved, consumed, exp sql.NullString
+			if qerr := m.db.QueryRowContext(ctx, `SELECT denied_at,approved_at,consumed_at,expires_at FROM device_authorizations WHERE device_code_hash=?`, hash).
+				Scan(&denied, &approved, &consumed, &exp); qerr == nil {
+				switch {
+				case exp.Valid && exp.String < now:
+					return nil, ErrDeviceExpired
+				case denied.Valid && denied.String != "":
+					return nil, ErrDeviceDenied
+				case !approved.Valid || approved.String == "":
+					return nil, ErrDevicePending
+				}
+			}
+		}
 		return nil, err
 	}
 	return &DeviceToken{Token: raw, ExpiresAt: expires, User: &user}, nil

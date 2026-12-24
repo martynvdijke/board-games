@@ -211,9 +211,10 @@ proxy-aware.
 ## Android companion
 
 A Flutter companion app lives in [`mobile/`](mobile/). It signs in through the
-server's SSO using a device authorization flow in the system browser and keeps
-a 90-day sliding session, with a personal API token as a fallback (create one
-under **Settings → API tokens**). It offers the shelf, game details, play
+server's SSO using a device pairing flow: the app shows a 6-character code,
+the user approves it (or enters it manually) at `/auth/device` in a signed-in
+browser, and the app keeps a 90-day sliding session, with a personal API token
+as a fallback (create one under **Settings → API tokens**). It offers the shelf, game details, play
 logging, statistics, shelf edits, sync progress, removable filter chips, a
 "Pick for tonight" shuffle, "Log again" for repeat sessions, one-tap favourites
 and BoardGameGeek links, and the same warm visual language.

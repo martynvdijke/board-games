@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"boardgames/internal/auth"
 	"boardgames/internal/observability"
@@ -15,6 +16,13 @@ import (
 // It is public because the app has no credential yet.
 func (h *Handler) deviceStart(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	trusted := observability.ParseTrustedProxies(h.Config.TrustedProxies)
+	ip := observability.RealIP(r, trusted)
+	if h.deviceStartLimiter != nil && (!h.deviceStartBurst.Allow(ip, 5, time.Minute) || !h.deviceStartLimiter.Allow(ip, 10, time.Hour)) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts. Try again later.", nil)
+		return
+	}
 	var body struct {
 		DeviceName string `json:"device_name"`
 	}
@@ -28,10 +36,11 @@ func (h *Handler) deviceStart(w http.ResponseWriter, r *http.Request) {
 		deviceName = deviceName[:200]
 	}
 	if deviceName == "" {
-		deviceName = r.UserAgent()
+		deviceName = strings.TrimSpace(r.UserAgent())
 	}
-	trusted := observability.ParseTrustedProxies(h.Config.TrustedProxies)
-	ip := observability.RealIP(r, trusted)
+	if deviceName == "" {
+		deviceName = r.Host
+	}
 	start, err := h.Auth.StartDeviceAuthorization(r.Context(), ip, deviceName)
 	if err != nil {
 		serverError(w, "start device authorization", err)
@@ -51,6 +60,13 @@ func (h *Handler) deviceStart(w http.ResponseWriter, r *http.Request) {
 // approved it returns a bearer session token exactly once.
 func (h *Handler) deviceToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	trusted := observability.ParseTrustedProxies(h.Config.TrustedProxies)
+	ip := observability.RealIP(r, trusted)
+	if h.devicePollLimiter != nil && !h.devicePollLimiter.Allow(ip, 60, time.Minute) {
+		w.Header().Set("Retry-After", "60")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "Too many polls. Try again shortly.", nil)
+		return
+	}
 	var body struct {
 		DeviceCode string `json:"device_code"`
 	}
@@ -67,6 +83,8 @@ func (h *Handler) deviceToken(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, auth.ErrDevicePending):
 			w.Header().Set("Retry-After", "2")
 			writeError(w, http.StatusBadRequest, "authorization_pending", "Waiting for approval in the browser.", nil)
+		case errors.Is(err, auth.ErrDeviceDenied):
+			writeError(w, http.StatusBadRequest, "access_denied", "The sign-in request was cancelled in the browser.", nil)
 		case errors.Is(err, auth.ErrDeviceExpired):
 			writeError(w, http.StatusBadRequest, "expired_token", "This sign-in request has expired. Start again.", nil)
 		case errors.Is(err, auth.ErrDeviceInvalid):

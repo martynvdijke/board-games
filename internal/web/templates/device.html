@@ -3,9 +3,9 @@
   <div class="login-panel">
     <div class="login-intro">
       <a class="brand brand--large" href="/"><span class="brand-mark">S</span><span class="brand-name">{{.AppName}}</span></a>
-      <p class="eyebrow">Android companion</p>
-      <h1 class="display">Sign in on<br>your phone.</h1>
-      <p class="lede">Approve the request here and The Shelf app on your phone will be signed in as you.</p>
+      <p class="eyebrow">Device pairing</p>
+      <h1 class="display">Sign in on<br>your device.</h1>
+      <p class="lede">Approve the request here and The Shelf app on your device will be signed in as you.</p>
       <div class="login-art" aria-hidden="true">
         <div class="spine spine--1"></div>
         <div class="spine spine--2"></div>
@@ -24,7 +24,7 @@
       <p class="muted">Nothing was approved. You can close this tab and start again from the app if you change your mind.</p>
       {{else if eq .Data.State "pending"}}
       <h2>Approve this sign-in</h2>
-      <p class="muted">Check the code matches the one shown in The Shelf app on your phone.</p>
+      <p class="muted">Check the code matches the one shown in The Shelf app on your device.</p>
       <p><strong><code>{{.Data.Code}}</code></strong></p>
       <dl class="login-demo-creds">
         <div>
@@ -32,26 +32,51 @@
           <dd>{{.Data.Device}}</dd>
         </div>
         <div>
+          <dt>Requesting IP</dt>
+          <dd>{{if .Data.IP}}{{.Data.IP}}{{else}}Unknown{{end}}</dd>
+        </div>
+        {{if .Data.RequestedAt}}
+        <div>
+          <dt>Requested</dt>
+          <dd>{{.Data.RequestedAt}}</dd>
+        </div>
+        {{end}}
+        <div>
           <dt>Signed in as</dt>
           <dd>{{.Data.Email}}</dd>
         </div>
       </dl>
-      <p class="muted">Approving signs The Shelf Android app into this account. It stays signed in for up to 90 days of activity, and you can sign it out from Settings at any time.</p>
+      <p class="muted">Only approve if you started this sign-in from your own device. Approving signs The Shelf app into this account. It stays signed in for up to 90 days of activity, and you can sign it out from Settings at any time.</p>
       <form method="post" action="/auth/device/approve">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="code" value="{{.Data.Code}}">
+        <label class="field-label" for="approve-code">Sign-in code</label>
+        <input id="approve-code" class="input" type="text" name="code" value="{{.Data.Code}}" maxlength="9" autocomplete="off" placeholder="ABC123" required>
         <button class="button button--primary button--wide" type="submit">Approve sign-in <svg aria-hidden="true"><use href="#i-check"/></svg></button>
       </form>
       <form method="post" action="/auth/device/deny">
         <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-        <input type="hidden" name="code" value="{{.Data.Code}}">
+        <label class="field-label" for="deny-code">Sign-in code</label>
+        <input id="deny-code" class="input" type="text" name="code" value="{{.Data.Code}}" maxlength="9" autocomplete="off" placeholder="ABC123" required>
         <button class="button button--ghost button--wide" type="submit">Cancel</button>
       </form>
       <p class="fine-print">Only approve if you started this sign-in from your own device.</p>
       {{else}}
-      <h2>{{if eq .Data.State "expired"}}Sign-in expired{{else}}Sign-in unavailable{{end}}</h2>
-      <div class="callout callout--danger" role="alert">{{if .Data.Message}}{{.Data.Message}}{{else}}This sign-in request can't be used. Start again from The Shelf app.{{end}}</div>
-      <p class="fine-print">You can close this tab.</p>
+      {{if eq .Data.State "expired"}}
+      <h2>Sign-in expired</h2>
+      <div class="callout callout--danger" role="alert">{{if .Data.Message}}{{.Data.Message}}{{else}}This sign-in request has expired. Start again from The Shelf app.{{end}}</div>
+      {{else if eq .Data.State "invalid"}}
+      <h2>Sign-in unavailable</h2>
+      <div class="callout callout--danger" role="alert">{{if .Data.Message}}{{.Data.Message}}{{else}}This sign-in request can't be used. Check the code and try again.{{end}}</div>
+      {{else}}
+      <h2>Enter your sign-in code</h2>
+      <p class="muted">Open this page on a signed-in phone or computer and enter the 6-character code shown in The Shelf app.</p>
+      {{end}}
+      <form method="get" action="/auth/device">
+        <label class="field-label" for="lookup-code">Sign-in code</label>
+        <input id="lookup-code" class="input" type="text" name="code" value="{{.Data.Code}}" maxlength="9" autocomplete="off" placeholder="ABC123" required>
+        <button class="button button--primary button--wide" type="submit">Continue</button>
+      </form>
+      <p class="fine-print">Codes use the letters A–Z (except I and O) and numbers 2–9, and expire after 10 minutes.</p>
       {{end}}
     </div>
   </div>
