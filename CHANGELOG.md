@@ -1,3 +1,10 @@
+# [1.21.0](https://github.com/martynvdijke/board-games/compare/v1.20.0...v1.21.0) (2026-12-24)
+
+
+### Features
+
+* **auth:** add 6-character device pairing login ([#49](https://github.com/martynvdijke/board-games/issues/49)) ([55902c1](https://github.com/martynvdijke/board-games/commit/55902c1e78d921caeb75a594423553c3f9c1cdfe))
+
 # [1.20.0](https://github.com/martynvdijke/board-games/compare/v1.19.1...v1.20.0) (2026-12-24)
 
 
