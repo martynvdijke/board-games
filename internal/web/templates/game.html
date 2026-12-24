@@ -176,7 +176,7 @@
                 <button class="button button--ghost button--small setup-move--earlier" type="submit" name="op" value="move_up" aria-label="Move step {{$img.Step}} earlier" title="Move earlier" {{if eq $i 0}}disabled{{end}}><svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
                 <button class="button button--ghost button--small setup-move--later" type="submit" name="op" value="move_down" aria-label="Move step {{$img.Step}} later" title="Move later" {{if eq $i (sub (len $g.SetupImages) 1)}}disabled{{end}}><svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
               </form>
-              <form method="post" action="/games/{{$g.ID}}/setup/images/{{$img.ID}}/delete">
+              <form method="post" action="/games/{{$g.ID}}/setup/images/{{$img.ID}}/delete" data-confirm="Remove this setup photo?">
                 <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
                 <button class="button button--danger-ghost button--small" type="submit" aria-label="{{if $img.Caption}}Remove photo {{$img.Caption}}{{else}}Remove step {{$img.Step}} photo{{end}}">Remove</button>
               </form>

@@ -128,8 +128,11 @@ function initFilters(): void {
 
   const search = form.querySelector<HTMLInputElement>('[data-search]')
   const clear = form.querySelector<HTMLButtonElement>('[data-search-clear]')
+  const searchKbd = form.querySelector<HTMLElement>('[data-search-kbd]')
   const syncClear = () => {
-    if (clear && search) clear.hidden = search.value === ''
+    const empty = !search || search.value === ''
+    if (clear) clear.hidden = empty
+    if (searchKbd) searchKbd.hidden = !empty
   }
   syncClear()
   search?.addEventListener('input', syncClear)
@@ -141,12 +144,33 @@ function initFilters(): void {
     void load()
   })
 
+  let controller: AbortController | undefined
+  let desired = 0
+
+  // "/" focuses the shelf search from anywhere, Ctrl/Cmd+K does the same on
+  // keyboards without a slash, and Escape clears an active query.
+  document.addEventListener('keydown', (event) => {
+    const target = event.target as HTMLElement | null
+    const typing = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'))
+    const findShortcut = (!typing && event.key === '/') || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k')
+    if (findShortcut && search) {
+      event.preventDefault()
+      search.focus()
+      search.select()
+      return
+    }
+    if (event.key === 'Escape' && search && document.activeElement === search && search.value !== '') {
+      event.preventDefault()
+      search.value = ''
+      syncClear()
+      void load()
+    }
+  })
+
   form.querySelectorAll<HTMLSelectElement>('[data-autosubmit]').forEach((select) => {
     select.addEventListener('change', () => form.requestSubmit())
   })
 
-  let controller: AbortController | undefined
-  let desired = 0
   const statusChips = Array.from(searchForm.querySelectorAll<HTMLButtonElement>('button[name="status"]'))
   let activeStatus = statusChips.find((chip) => chip.classList.contains('is-active'))?.value ?? ''
 
@@ -182,6 +206,12 @@ function initFilters(): void {
       resultPane.innerHTML = html
       history.replaceState(null, '', `/${query ? `?${query}` : ''}`)
       syncStatusChips()
+      const activeCount = resultPane.querySelector<HTMLElement>('[data-active-count]')?.dataset.activeCount ?? '0'
+      const filterCount = document.querySelector<HTMLElement>('[data-filter-count]')
+      if (filterCount) {
+        filterCount.textContent = activeCount
+        filterCount.hidden = activeCount === '0'
+      }
       const count = resultPane.querySelector('[data-result-count]')?.textContent?.trim() ?? ''
       const announcement = document.querySelector<HTMLElement>('#result-count')
       if (announcement && announcement.textContent !== count) announcement.textContent = count

@@ -11,6 +11,7 @@ class PlayTile extends StatelessWidget {
     this.onTap,
     this.onEdit,
     this.onDelete,
+    this.onRepeat,
   });
 
   final Play play;
@@ -18,6 +19,7 @@ class PlayTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onRepeat;
 
   @override
   Widget build(BuildContext context) {
@@ -94,7 +96,9 @@ class PlayTile extends StatelessWidget {
                                   ),
                             ),
                           ),
-                        if (onEdit != null || onDelete != null)
+                        if (onRepeat != null ||
+                            onEdit != null ||
+                            onDelete != null)
                           PopupMenuButton<String>(
                             padding: EdgeInsets.zero,
                             icon: Icon(
@@ -103,18 +107,26 @@ class PlayTile extends StatelessWidget {
                               color: scheme.onSurfaceVariant,
                             ),
                             onSelected: (value) {
+                              if (value == 'repeat') onRepeat?.call();
                               if (value == 'edit') onEdit?.call();
                               if (value == 'delete') onDelete?.call();
                             },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
-                                value: 'edit',
-                                child: Text('Edit play'),
-                              ),
-                              PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete play'),
-                              ),
+                            itemBuilder: (_) => [
+                              if (onRepeat != null)
+                                const PopupMenuItem(
+                                  value: 'repeat',
+                                  child: Text('Log again'),
+                                ),
+                              if (onEdit != null)
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit play'),
+                                ),
+                              if (onDelete != null)
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('Delete play'),
+                                ),
                             ],
                           ),
                       ],

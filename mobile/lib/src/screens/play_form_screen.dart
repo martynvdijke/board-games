@@ -8,10 +8,14 @@ import '../utils.dart';
 import '../widgets/common.dart';
 
 class PlayFormScreen extends ConsumerStatefulWidget {
-  const PlayFormScreen({super.key, required this.game, this.play});
+  const PlayFormScreen({super.key, required this.game, this.play, this.from});
 
   final Game game;
   final Play? play;
+
+  /// An earlier play to copy the lineup from when logging a repeat. Never
+  /// edited: the form always creates a new local play.
+  final Play? from;
 
   @override
   ConsumerState<PlayFormScreen> createState() => _PlayFormScreenState();
@@ -52,25 +56,29 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
   void initState() {
     super.initState();
     final play = widget.play;
+    final repeat = widget.from;
+    final source = play ?? repeat;
     _date = play != null
         ? DateTime.tryParse(play.playedAt) ?? DateTime.now()
         : DateTime.now();
     _location = TextEditingController(text: play?.location ?? '');
     _duration = TextEditingController(
-      text: play != null && play.durationMinutes > 0
-          ? '${play.durationMinutes}'
+      text: source != null && source.durationMinutes > 0
+          ? '${source.durationMinutes}'
           : '',
     );
-    _quantity = TextEditingController(text: '${play?.quantity ?? 1}');
+    _quantity = TextEditingController(text: '${source?.quantity ?? 1}');
     _notes = TextEditingController(text: play?.notes ?? '');
-    if (play != null) {
-      for (final p in play.players) {
+    if (source != null) {
+      for (final p in source.players) {
         _players.add(
           _PlayerDraft(
             name: p.name,
             score: p.score,
             winner: p.isWinner,
-            firstPlay: p.isFirstPlay,
+            // A repeat is a fresh play: nobody is trying the game for the
+            // first time again just because it says so on the old record.
+            firstPlay: play != null ? p.isFirstPlay : false,
           ),
         );
       }
@@ -208,6 +216,26 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
                 ],
               ),
             ),
+            if (!_editing && widget.from != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(
+                    Icons.replay,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Lineup copied from ${widget.from!.whenLabel}. Adjust anything that was different.',
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 22),
             Eyebrow('When and where'),
             const SizedBox(height: 10),

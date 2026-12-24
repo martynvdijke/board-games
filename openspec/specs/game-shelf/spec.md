@@ -36,10 +36,27 @@ The shelf SHALL provide full-text search over game names, descriptions, designer
 - **WHEN** a user clears all filters
 - **THEN** the full shelf SHALL be restored and all filter controls reset
 
+#### Scenario: Advanced filters stay visible
+- **WHEN** a user opens a shelf URL with active advanced filters (players, time, weight, category, or mechanic)
+- **THEN** the advanced filter panel SHALL render expanded
+- **AND** each active advanced filter SHALL be shown as a removable chip with a clear action
+
+#### Scenario: Keyboard search shortcut
+- **WHEN** a user presses `/` or Ctrl/⌘K outside a form field on the shelf
+- **THEN** the shelf search input SHALL receive focus
+
 #### Scenario: No results
 - **WHEN** no game matches the active search and filters
 - **THEN** the page SHALL show a no-results state with a clear-filters action
 - **AND** the layout SHALL NOT collapse or jump
+
+### Requirement: Shelf cards SHALL allow quick play logging
+
+Each shelf grid card SHALL expose a quick-log action that opens the play form with that game preselected, alongside the existing link to the game detail page.
+
+#### Scenario: Quick log from a shelf card
+- **WHEN** a user activates the quick-log action on a game card
+- **THEN** the play form SHALL open with that game already selected
 
 ### Requirement: The shelf SHALL support sorting, pagination, and view density
 
@@ -157,4 +174,3 @@ Pages SHALL provide visible focus styles, semantic landmarks, labelled controls,
 #### Scenario: Cover alternative text
 - **WHEN** a cover image is rendered
 - **THEN** its alternative text SHALL identify the game
-

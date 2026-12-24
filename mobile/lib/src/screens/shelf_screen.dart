@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,6 +55,48 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
       context,
     ).push<bool>(MaterialPageRoute(builder: (_) => PlayFormScreen(game: game)));
     if (saved == true && mounted) showShelfSnack(context, 'Play logged.');
+  }
+
+  Future<void> _pickForTonight(List<Game> items) async {
+    final owned = items.where((game) => game.owned).toList();
+    if (owned.isEmpty) {
+      showShelfSnack(context, 'No owned games match the current view.');
+      return;
+    }
+    var pick = owned[Random().nextInt(owned.length)];
+    while (true) {
+      if (!mounted) return;
+      final sheetBackground = Theme.of(context).colorScheme.surface;
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: sheetBackground,
+        builder: (_) => _TonightPickSheet(game: pick, total: owned.length),
+      );
+      if (!mounted || choice == null) return;
+      if (choice == 'shuffle') {
+        final next = owned[Random().nextInt(owned.length)];
+        if (owned.length > 1 && next.id == pick.id) {
+          pick = owned[(owned.indexOf(pick) + 1) % owned.length];
+        } else {
+          pick = next;
+        }
+        continue;
+      }
+      if (choice == 'play') {
+        final saved = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(builder: (_) => PlayFormScreen(game: pick)),
+        );
+        if (saved == true && mounted) showShelfSnack(context, 'Play logged.');
+      } else if (choice == 'open') {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => GameDetailScreen(gameId: pick.id, initial: pick),
+          ),
+        );
+      }
+      return;
+    }
   }
 
   void _onSearch(String value) {
@@ -159,6 +202,90 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                           ],
                         ),
                       ),
+                      if (_filters.count > 0) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (_filters.players > 0)
+                              InputChip(
+                                label: Text(
+                                  '${_filters.players} ${_filters.players == 1 ? 'player' : 'players'}',
+                                ),
+                                onDeleted: () => setState(
+                                  () => _filters = _filters.copyWith(players: 0),
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove players filter',
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            if (_filters.maxPlaytime > 0)
+                              InputChip(
+                                label: Text('≤ ${_filters.maxPlaytime} min'),
+                                onDeleted: () => setState(
+                                  () => _filters = _filters.copyWith(
+                                    maxPlaytime: 0,
+                                  ),
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove playtime filter',
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            if (_filters.minWeight > 0 ||
+                                _filters.maxWeight > 0)
+                              InputChip(
+                                label: Text(_filters.weightLabel),
+                                onDeleted: () => setState(
+                                  () => _filters = _filters.copyWith(
+                                    minWeight: 0,
+                                    maxWeight: 0,
+                                  ),
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove weight filter',
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            if (_filters.category.isNotEmpty)
+                              InputChip(
+                                label: Text(_filters.category),
+                                onDeleted: () => setState(
+                                  () => _filters = _filters.copyWith(
+                                    category: '',
+                                  ),
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove category filter',
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            if (_filters.mechanic.isNotEmpty)
+                              InputChip(
+                                label: Text(_filters.mechanic),
+                                onDeleted: () => setState(
+                                  () => _filters = _filters.copyWith(
+                                    mechanic: '',
+                                  ),
+                                ),
+                                deleteButtonTooltipMessage:
+                                    'Remove mechanic filter',
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _filters = const _ShelfFilters(),
+                              ),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                              ),
+                              child: const Text('Clear filters'),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Row(
                         children: [
@@ -216,6 +343,25 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                           ),
                         ],
                       ),
+                      if (games.value?.items.isNotEmpty ?? false) ...[
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: () =>
+                                _pickForTonight(games.value!.items),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 36),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                            ),
+                            icon: const Icon(Icons.shuffle, size: 16),
+                            label: const Text('Pick for tonight'),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                     ],
                   ),
@@ -232,7 +378,7 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                             : 'Nothing here yet',
                         message: query.hasFilters
                             ? 'Try loosening a filter, or clear the search and browse the whole shelf.'
-                            : 'Sync your BoardGameGeek collection from the web, or log a game manually.',
+                            : 'Sync your BoardGameGeek collection on the web, then pull to refresh.',
                         icon: Icons.search_off,
                         actionLabel: query.hasFilters ? 'Clear filters' : null,
                         onAction: () {
@@ -547,6 +693,30 @@ class _ShelfFilters {
   final String category;
   final String mechanic;
 
+  _ShelfFilters copyWith({
+    int? players,
+    int? maxPlaytime,
+    double? minWeight,
+    double? maxWeight,
+    String? category,
+    String? mechanic,
+  }) => _ShelfFilters(
+    players: players ?? this.players,
+    maxPlaytime: maxPlaytime ?? this.maxPlaytime,
+    minWeight: minWeight ?? this.minWeight,
+    maxWeight: maxWeight ?? this.maxWeight,
+    category: category ?? this.category,
+    mechanic: mechanic ?? this.mechanic,
+  );
+
+  String get weightLabel {
+    if (minWeight > 0 && maxWeight > 0) {
+      return 'Weight ${minWeight.toStringAsFixed(1)}–${maxWeight.toStringAsFixed(1)}';
+    }
+    if (minWeight > 0) return 'Weight ≥ ${minWeight.toStringAsFixed(1)}';
+    return 'Weight ≤ ${maxWeight.toStringAsFixed(1)}';
+  }
+
   int get count => [
     players > 0,
     maxPlaytime > 0,
@@ -753,6 +923,110 @@ class _FilterSheetState extends State<_FilterSheet> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TonightPickSheet extends StatelessWidget {
+  const _TonightPickSheet({required this.game, required this.total});
+
+  final Game game;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final meta = [
+      if (game.playerLabel.isNotEmpty) game.playerLabel,
+      if (game.timeLabel.isNotEmpty) game.timeLabel,
+      if (game.weightLabel.isNotEmpty) game.weightLabel,
+    ].join(' · ');
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Eyebrow("Tonight's pick"),
+                const Spacer(),
+                IconButton(
+                  onPressed: () => Navigator.pop(context, 'shuffle'),
+                  tooltip: 'Pick another',
+                  icon: const Icon(Icons.shuffle, size: 18),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  tooltip: 'Close',
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 104,
+                  child: GameCover(
+                    imageUrl: game.imageUrl,
+                    name: game.name,
+                    radius: 12,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        game.name,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      if (meta.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          meta,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        'Picked at random from $total owned ${total == 1 ? 'game' : 'games'} in this view.',
+                        style: Theme.of(context).textTheme.labelSmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context, 'open'),
+                    child: const Text('Open game'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, 'play'),
+                    icon: const Icon(Icons.casino_outlined, size: 18),
+                    label: const Text('Log a play'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

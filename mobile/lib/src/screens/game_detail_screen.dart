@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -34,9 +35,56 @@ class _GameDetailScreenState extends ConsumerState<GameDetailScreen> {
     } catch (_) {}
   }
 
-  void _openPlayForm(Game game) {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => PlayFormScreen(game: game)));
+  Future<void> _openPlayForm(Game game, {Play? repeat}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PlayFormScreen(game: game, from: repeat),
+      ),
+    );
+    if (saved == true && mounted) showShelfSnack(context, 'Play logged.');
+  }
+
+  Future<void> _editPlay(Game game, Play play) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => PlayFormScreen(game: game, play: play)),
+    );
+    if (saved == true && mounted) showShelfSnack(context, 'Play updated.');
+  }
+
+  Future<void> _toggleFavorite(Game game) async {
+    try {
+      await ref
+          .read(apiClientProvider)
+          .patchGame(game.id, {'favorite': !game.favorite});
+      ref.invalidate(gameProvider(widget.gameId));
+      ref.invalidate(gamesProvider);
+      ref.invalidate(statsProvider(DateTime.now().year));
+      if (mounted) {
+        showShelfSnack(
+          context,
+          game.favorite ? 'Removed from favourites.' : 'Added to favourites.',
+        );
+      }
+    } catch (error) {
+      if (mounted) showShelfSnack(context, '$error', error: true);
+    }
+  }
+
+  Future<void> _openBgg(Game game) async {
+    final uri = Uri.tryParse(game.bggUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      if (mounted) {
+        showShelfSnack(context, 'No BoardGameGeek link for this game.', error: true);
+      }
+      return;
+    }
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        showShelfSnack(context, 'Could not open BoardGameGeek.', error: true);
+      }
+    }
   }
 
   Future<void> _editShelf(GameDetail detail) async {
@@ -114,7 +162,12 @@ class _GameDetailScreenState extends ConsumerState<GameDetailScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(
-            child: _TopBar(onBack: () => Navigator.of(context).pop()),
+            child: _TopBar(
+              onBack: () => Navigator.of(context).pop(),
+              favorite: game.favorite,
+              onFavorite: () => _toggleFavorite(game),
+              onOpenBgg: () => _openBgg(game),
+            ),
           ),
           SliverToBoxAdapter(
             child: Padding(
@@ -323,22 +376,17 @@ class _GameDetailScreenState extends ConsumerState<GameDetailScreen> {
               sliver: SliverList.separated(
                 itemCount: recent.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, index) => PlayTile(
-                  play: recent[index],
-                  showGame: false,
-                  onTap: () => _openPlayForm(game),
-                  onEdit: recent[index].isLocal
-                      ? () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                PlayFormScreen(game: game, play: recent[index]),
-                          ),
-                        )
-                      : null,
-                  onDelete: recent[index].isLocal
-                      ? () => _delete(recent[index])
-                      : null,
-                ),
+                itemBuilder: (context, index) {
+                  final play = recent[index];
+                  return PlayTile(
+                    play: play,
+                    showGame: false,
+                    onTap: play.isLocal ? () => _editPlay(game, play) : null,
+                    onEdit: play.isLocal ? () => _editPlay(game, play) : null,
+                    onDelete: play.isLocal ? () => _delete(play) : null,
+                    onRepeat: () => _openPlayForm(game, repeat: play),
+                  );
+                },
               ),
             ),
         ],
@@ -380,11 +428,20 @@ class _GameDetailScreenState extends ConsumerState<GameDetailScreen> {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.onBack});
+  const _TopBar({
+    required this.onBack,
+    this.favorite = false,
+    this.onFavorite,
+    this.onOpenBgg,
+  });
   final VoidCallback onBack;
+  final bool favorite;
+  final VoidCallback? onFavorite;
+  final VoidCallback? onOpenBgg;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 16, 4),
       child: Row(
@@ -395,11 +452,30 @@ class _TopBar extends StatelessWidget {
             tooltip: 'Back to shelf',
           ),
           const Spacer(),
+          if (onFavorite != null)
+            IconButton(
+              onPressed: onFavorite,
+              tooltip: favorite
+                  ? 'Remove from favourites'
+                  : 'Add to favourites',
+              icon: Icon(
+                favorite ? Icons.favorite : Icons.favorite_border,
+                size: 20,
+                color: favorite ? scheme.secondary : null,
+              ),
+            ),
+          if (onOpenBgg != null)
+            IconButton(
+              onPressed: onOpenBgg,
+              tooltip: 'Open on BoardGameGeek',
+              icon: const Icon(Icons.open_in_new, size: 19),
+            ),
+          const SizedBox(width: 2),
           Text(
             'THE SHELF',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               letterSpacing: 1.8,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: scheme.onSurfaceVariant,
             ),
           ),
         ],

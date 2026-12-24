@@ -11,9 +11,10 @@ no client-side database.
 
 ## What it does
 
-- **A shelf worth browsing.** Cover-forward grid, compact list, instant search,
-  filters for players, time, weight, category, mechanic, and ownership state,
-  plus a deliberately opinionated "on the table" pick.
+- **A shelf worth browsing.** Cover-forward grid, compact list, instant search
+  (with `/` or Ctrl/⌘K), filters for players, time, weight, category, mechanic,
+  and ownership state shown as removable chips, a quick-log action on every
+  card, plus a deliberately opinionated "on the table" pick.
 - **Shelf of shame, gently.** Unplayed games are counted, filterable, and
   surfaced with how long they have been waiting.
 - **Plays that stay yours.** Log plays with players, scores, winners, duration,
@@ -149,8 +150,9 @@ A Flutter companion app lives in [`mobile/`](mobile/). It signs in through the
 server's SSO using a device authorization flow in the system browser and keeps
 a 90-day sliding session, with a personal API token as a fallback (create one
 under **Settings → API tokens**). It offers the shelf, game details, play
-logging, statistics, shelf edits, sync progress, and the same warm visual
-language.
+logging, statistics, shelf edits, sync progress, removable filter chips, a
+"Pick for tonight" shuffle, "Log again" for repeat sessions, one-tap favourites
+and BoardGameGeek links, and the same warm visual language.
 
 Download `the-shelf-<version>-android.apk` from a GitHub release, or build it:
 

@@ -35,6 +35,37 @@ test('sort menu orders the collection', async ({ page }) => {
   await expect(page.locator('.game-card').first()).toContainText('Ark Nova');
 });
 
+test('keyboard shortcut focuses search and Escape clears it', async ({ page }) => {
+  await page.keyboard.press('/');
+  const search = page.getByPlaceholder('Search games, designers, mechanics…');
+  await expect(search).toBeFocused();
+  await search.fill('Wingspan');
+  await expect(page.locator('#result-count')).toHaveText('1 game matching');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(page.locator('#result-count')).toHaveText('12 games');
+});
+
+test('advanced filters show removable chips and keep the panel open', async ({ page }) => {
+  await page.getByRole('button', { name: /Filters/ }).click();
+  await page.getByLabel('Max minutes').fill('60');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page).toHaveURL(/max_time=60/);
+  await expect(page.locator('.active-filter')).toContainText('60 min');
+  await expect(page.getByLabel('Max minutes')).toBeVisible();
+  await page.locator('.active-filter').click();
+  await expect(page).not.toHaveURL(/max_time=60/);
+  await expect(page.locator('.active-filter')).toHaveCount(0);
+});
+
+test('quick log on a card opens the play form for that game', async ({ page }) => {
+  const card = page.locator('.game-card').filter({ hasText: 'Wingspan' }).first();
+  await card.hover();
+  await card.getByRole('link', { name: 'Log a play of Wingspan' }).click();
+  await expect(page).toHaveURL(/\/plays\/new\?game=/);
+  await expect(page.getByLabel('Game').locator('option:checked')).toHaveText('Wingspan');
+});
+
 test('game detail shows metadata and saves shelf details', async ({ page }) => {
   await openGame(page, 'Wingspan');
   await expect(page.getByText('About the game')).toBeVisible();

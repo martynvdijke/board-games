@@ -71,10 +71,13 @@ also want to end it server-side.
 ## What works
 
 - Onboarding and token validation
-- Shelf grid with stats, search, status filters, and sorting
-- Game detail with BGG metadata, description, shelf location/condition/notes
+- Shelf grid with stats, search, status filters, sort, removable advanced
+  filter chips, and a "Pick for tonight" random picker
+- Game detail with BGG metadata, description, shelf location/condition/notes,
+  a one-tap favourite toggle, and an "Open on BoardGameGeek" link
 - Shelf edits: favourite, rating, location, condition, notes
-- Play timeline grouped by month, with local edit/delete
+- Play timeline grouped by month, with local edit/delete and "Log again"
+  (copies the lineup into a fresh local play)
 - Log a play with date, location, duration, rounds, players, scores, winners,
   and notes
 - Yearly statistics, monthly chart, most played, leaderboard, weight bands,

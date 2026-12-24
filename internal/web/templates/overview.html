@@ -65,6 +65,7 @@
       <svg><use href="#i-search"/></svg>
       <span class="sr-only">Search your shelf</span>
       <input type="search" name="q" value="{{$d.Filters.Query}}" placeholder="Search games, designers, mechanics…" autocomplete="off" data-search>
+      <kbd class="search-kbd" data-search-kbd aria-hidden="true">/</kbd>
       <button type="button" class="search-clear" data-search-clear aria-label="Clear search" hidden><svg><use href="#i-close"/></svg></button>
     </label>
     <div class="filter-chips" role="group" aria-label="Shelf status">
@@ -88,10 +89,10 @@
         <option value="year" {{if eq $d.Filters.Sort "year"}}selected{{end}}>Newest release</option>
       </select>
     </label>
-    <button type="button" class="button button--quiet filter-toggle" data-filter-toggle aria-expanded="false" aria-controls="advanced-filters">
-      <svg><use href="#i-sliders"/></svg> Filters{{if $d.Filters.ActiveFilterCount}} <span class="count-dot">{{$d.Filters.ActiveFilterCount}}</span>{{end}}
+    <button type="button" class="button button--quiet filter-toggle" data-filter-toggle aria-expanded="{{if $d.Filters.HasAdvancedFilters}}true{{else}}false{{end}}" aria-controls="advanced-filters">
+      <svg><use href="#i-sliders"/></svg> Filters <span class="count-dot" data-filter-count {{if not $d.Filters.ActiveFilterCount}}hidden{{end}}>{{$d.Filters.ActiveFilterCount}}</span>
     </button>
-    <div class="advanced-filters" id="advanced-filters" hidden>
+    <div class="advanced-filters" id="advanced-filters"{{if not $d.Filters.HasAdvancedFilters}} hidden{{end}}>
       <label><span>Players</span><input type="number" name="players" min="1" max="20" value="{{if $d.Filters.Players}}{{$d.Filters.Players}}{{end}}" placeholder="Any"></label>
       <label><span>Max minutes</span><input type="number" name="max_time" min="5" max="600" step="5" value="{{if $d.Filters.MaxPlaytime}}{{$d.Filters.MaxPlaytime}}{{end}}" placeholder="Any"></label>
       <label><span>Weight from</span><input type="number" name="min_weight" min="1" max="5" step="0.1" value="{{if $d.Filters.MinWeight}}{{$d.Filters.MinWeight}}{{end}}" placeholder="1.0"></label>

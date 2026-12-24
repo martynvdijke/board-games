@@ -51,6 +51,20 @@ class _PlaysScreenState extends ConsumerState<PlaysScreen> {
     if (saved == true) _afterChange();
   }
 
+  Future<void> _repeatPlay(Play play) async {
+    final detail = await ref.read(gameProvider(play.gameId).future);
+    if (!mounted) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PlayFormScreen(game: detail.game, from: play),
+      ),
+    );
+    if (saved == true) {
+      _afterChange();
+      if (mounted) showShelfSnack(context, 'Play logged.');
+    }
+  }
+
   void _afterChange() {
     ref.invalidate(playsProvider);
     ref.invalidate(statsProvider);
@@ -260,6 +274,7 @@ class _PlaysScreenState extends ConsumerState<PlaysScreen> {
                 ),
                 onEdit: play.isLocal ? () => _editPlay(play) : null,
                 onDelete: play.isLocal ? () => _deletePlay(play) : null,
+                onRepeat: () => _repeatPlay(play),
               );
             },
           ),

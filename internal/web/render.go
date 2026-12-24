@@ -366,5 +366,22 @@ func (d *OverviewData) WithParam(key, value string) string {
 	return u.String()
 }
 
+// WithParams returns the current shelf URL with several filters changed at
+// once, given key/value pairs. An empty value removes the filter.
+func (d *OverviewData) WithParams(pairs ...string) string {
+	u, _ := url.Parse(d.queryURL(d.Filters.Page))
+	q := u.Query()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] == "" {
+			q.Del(pairs[i])
+		} else {
+			q.Set(pairs[i], pairs[i+1])
+		}
+	}
+	q.Del("page")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // PageURL returns a pagination URL preserving filters.
 func (d *OverviewData) PageURL(page int) string { return d.queryURL(page) }

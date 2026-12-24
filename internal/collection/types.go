@@ -195,6 +195,12 @@ func (f Filters) HasFilters() bool {
 	return f.Query != "" || f.Players > 0 || f.MaxPlaytime > 0 || f.MinWeight > 0 || f.MaxWeight > 0 || f.Category != "" || f.Mechanic != "" || f.Status != ""
 }
 
+// HasAdvancedFilters reports whether any filter hidden inside the advanced
+// panel is active, so the shelf can open the panel and show removable chips.
+func (f Filters) HasAdvancedFilters() bool {
+	return f.Players > 0 || f.MaxPlaytime > 0 || f.MinWeight > 0 || f.MaxWeight > 0 || f.Category != "" || f.Mechanic != ""
+}
+
 func (f Filters) ActiveFilterCount() int {
 	n := 0
 	if f.Query != "" {
