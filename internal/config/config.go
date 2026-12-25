@@ -59,6 +59,7 @@ type Config struct {
 	DemoUserToken        string
 	MCPToken             string
 	MCPUserID            string
+	MCPWrites            bool
 	ShopCurrency         string
 	LogLevel             slog.Level
 	Timezone             string
@@ -112,6 +113,7 @@ func Load() (*Config, error) {
 		DemoUserToken:        strings.TrimSpace(os.Getenv("DEMO_USER_TOKEN")),
 		MCPToken:             strings.TrimSpace(os.Getenv("MCP_TOKEN")),
 		MCPUserID:            strings.TrimSpace(os.Getenv("MCP_USER_ID")),
+		MCPWrites:            mcpWritesEnabled(os.Getenv("MCP_WRITES")),
 		ShopCurrency:         currency(env("SHOP_CURRENCY", "GBP")),
 		LogLevel:             level(env("LOG_LEVEL", "info")),
 		Timezone:             env("TZ", "UTC"),
@@ -271,6 +273,7 @@ func (c *Config) LogValue() slog.Value {
 		slog.String("demo_user_token", redact(c.DemoUserToken)),
 		slog.String("mcp_token", redact(c.MCPToken)),
 		slog.String("mcp_user_id", c.MCPUserID),
+		slog.Bool("mcp_writes", c.MCPWrites),
 		slog.String("timezone", c.Timezone),
 		slog.String("shop_currency", c.ShopCurrency),
 		slog.String("version", c.Version),
@@ -341,6 +344,17 @@ func float(key string, fallback float64) float64 {
 		}
 	}
 	return fallback
+}
+
+// mcpWritesEnabled parses the opt-in write gate. Only an explicit affirmative
+// value enables mutating MCP tools; everything else stays read-only.
+func mcpWritesEnabled(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "enabled":
+		return true
+	default:
+		return false
+	}
 }
 
 func boolean(key string, fallback bool) bool {
