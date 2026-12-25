@@ -1,3 +1,10 @@
+# [1.22.0](https://github.com/martynvdijke/board-games/compare/v1.21.0...v1.22.0) (2026-12-25)
+
+
+### Features
+
+* **mcp:** add opt-in write tools for primary user ([#50](https://github.com/martynvdijke/board-games/issues/50)) ([f97219f](https://github.com/martynvdijke/board-games/commit/f97219f9d7baffe7b0b574d435a7c96344276a41))
+
 # [1.21.0](https://github.com/martynvdijke/board-games/compare/v1.20.0...v1.21.0) (2026-12-24)
 
 
