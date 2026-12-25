@@ -132,13 +132,21 @@ the original play instead of creating a duplicate.
 
 ## MCP Server
 
-The Shelf exposes a personal, read-only [Model Context Protocol](https://modelcontextprotocol.io/)
+The Shelf exposes a personal [Model Context Protocol](https://modelcontextprotocol.io/)
 server over Streamable HTTP at `POST /api/mcp`. It uses a dedicated static
 bearer token from `MCP_TOKEN` (not a user API token), sent as
-`Authorization: Bearer <token>`. Every tool reads the data of one primary user:
-set `MCP_USER_ID` to a specific user ID, or leave it empty to use the oldest
-non-demo admin (falling back to the oldest non-demo account, then the oldest
-account).
+`Authorization: Bearer <token>`. Every tool reads (and, when writes are
+enabled, writes) the data of one primary user: set `MCP_USER_ID` to a specific
+user ID, or leave it empty to use the oldest non-demo admin (falling back to
+the oldest non-demo account, then the oldest account). Cookies, sessions and
+CSRF are never accepted for MCP; bearer authentication is required.
+
+Read-only tools are always available. Mutating tools are opt-in: set
+`MCP_WRITES` to `1`, `true`, `yes`, or `enabled` (case-insensitive) to expose
+them in `tools/list` and allow `tools/call`. When unset or false, write tools
+are omitted and calling them returns an unknown-tool error. Writes are always
+scoped to the primary user; another user's records behave as not found and are
+never modified.
 
 Requests are JSON-RPC 2.0. Supported methods are `initialize`, `ping`,
 `tools/list`, `tools/call`, and notifications. Responses carry the negotiated
@@ -162,6 +170,30 @@ Available tools:
 | `list_venues` | Play venues with play counts, distinct games, last played date and decided plays |
 
 All list tools accept an optional `limit` (default 100, max 500).
+
+With `MCP_WRITES=enabled`, these additional tools are available for the same
+primary user. They reuse the REST service validation, ownership scoping,
+timestamps and side effects:
+
+| Tool | Description |
+| --- | --- |
+| `update_collection` | Update shelf flags, rating (`1`-`10` half-steps or `clear_rating`), notes, setup notes, acquisition date, price (`clear_price`), location and condition on an existing shelf row |
+| `create_play` | Record a local play (date not in the future, duration `0`-`1440`, quantity `1`-`50`, up to 20 players, optional `client_play_id` idempotency) |
+| `update_play` | Update a local play; imported BGG plays are immutable |
+| `delete_play` | Delete a local play; imported BGG plays are immutable |
+| `lend_game` | Record an open loan for an owned game |
+| `return_loan` | Mark an open loan returned |
+| `remove_player` | Remove or anonymise a player name from the primary user's plays only |
+| `start_sync` | Start a background BGG sync as the `api` trigger |
+| `create_year_share` | Mint a public year-in-review share link when the year has a recap |
+| `revoke_year_share` | Revoke one of the primary user's year-in-review share links |
+| `set_privacy` | Set the primary user's analytics opt-out preference |
+| `register_push_device` | Register or refresh an Android push device token for the primary user (token is never returned) |
+| `unregister_push_device` | Remove a push device token owned by the primary user |
+
+Excluded by design: account deletion, user/session/token management, BGG admin
+tokens, push/FCM server secrets, admin routes, test-notification sends, and any
+global settings.
 
 Example OpenCode remote MCP configuration:
 
@@ -293,8 +325,9 @@ All configuration is environment-based. The complete annotated list lives in
 | `DEMO_USER_EMAIL` | `demo@theshelf.local` | Demo account email shown to visitors |
 | `DEMO_USER_NAME` | `Shelf Demo` | Demo display name |
 | `DEMO_USER_TOKEN` | empty | Published read+write token for the mobile demo; required when enabled in production |
-| `MCP_TOKEN` | empty | Bearer token for the read-only MCP server at `POST /api/mcp`; empty disables it |
-| `MCP_USER_ID` | empty | User whose data the MCP server reads; empty uses the oldest non-demo admin/account |
+| `MCP_TOKEN` | empty | Bearer token for the MCP server at `POST /api/mcp`; empty disables it |
+| `MCP_USER_ID` | empty | User whose data the MCP server reads/writes; empty uses the oldest non-demo admin/account |
+| `MCP_WRITES` | empty | Opt-in to mutating MCP tools; `1`, `true`, `yes` or `enabled` enables writes, anything else stays read-only |
 | `TRUSTED_PROXIES` | loopback | CIDRs allowed to set forwarded headers |
 | `METRICS_ENABLED` | `true` | Expose Prometheus metrics at `/metrics` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Optional OTLP trace/metric export |

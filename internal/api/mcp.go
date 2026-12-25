@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"database/sql"
@@ -14,10 +15,15 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/account"
+	"boardgames/internal/auth"
 	"boardgames/internal/collection"
+	"boardgames/internal/config"
 	"boardgames/internal/loans"
 	"boardgames/internal/plays"
+	"boardgames/internal/push"
 	"boardgames/internal/venues"
+	"boardgames/internal/yearreview"
 )
 
 const (
@@ -38,34 +44,50 @@ var mcpSupportedLegacyProtocols = []string{
 	"2025-11-25",
 }
 
-// MCPHandler serves a read-only Model Context Protocol server over Streamable
-// HTTP at /api/mcp. It is authenticated with a static bearer token (MCP_TOKEN)
-// and reads the data of the primary user (MCP_USER_ID, or the oldest admin/
-// owner account when unset).
+// MCPHandler serves a Model Context Protocol server over Streamable HTTP at
+// /api/mcp. It is authenticated with a static bearer token (MCP_TOKEN) and
+// reads (and, when MCP_WRITES is enabled, writes) the data of the primary user
+// (MCP_USER_ID, or the oldest admin/owner account when unset).
 type MCPHandler struct {
-	DB     *sql.DB
-	Games  *collection.Repo
-	Plays  *plays.Repo
-	Loans  *loans.Repo
-	Venues *venues.Repo
-	Token  string
-	UserID string
+	DB         *sql.DB
+	Games      *collection.Repo
+	Plays      *plays.Repo
+	Loans      *loans.Repo
+	Venues     *venues.Repo
+	Sync       *collection.SyncService
+	Account    *account.Service
+	Push       *push.Store
+	YearReview *yearreview.Store
+	Auth       *auth.Manager
+	Config     *config.Config
+	Token      string
+	UserID     string
+	// Writes is the startup snapshot of MCP_WRITES. The live environment is
+	// consulted first so tests and long-lived processes stay consistent.
+	Writes bool
 }
 
 // newMCPHandler wires the MCP surface to the API handler's dependencies.
 func newMCPHandler(h *Handler) *MCPHandler {
 	m := &MCPHandler{
-		DB:     h.DB,
-		Games:  h.Games,
-		Plays:  h.Plays,
-		Loans:  h.Loans,
-		Venues: h.Venues,
+		DB:         h.DB,
+		Games:      h.Games,
+		Plays:      h.Plays,
+		Loans:      h.Loans,
+		Venues:     h.Venues,
+		Sync:       h.Sync,
+		Account:    h.Account,
+		Push:       h.Push,
+		YearReview: yearreview.NewStore(h.DB),
+		Auth:       h.Auth,
+		Config:     h.Config,
 	}
 	// Prefer the environment directly so tests and long-lived processes always
-	// observe the current MCP_TOKEN / MCP_USER_ID values, then fall back to the
-	// snapshot loaded into config at startup.
+	// observe the current MCP_TOKEN / MCP_USER_ID / MCP_WRITES values, then
+	// fall back to the snapshot loaded into config at startup.
 	m.Token = strings.TrimSpace(os.Getenv("MCP_TOKEN"))
 	m.UserID = strings.TrimSpace(os.Getenv("MCP_USER_ID"))
+	m.Writes = mcpWritesTruthy(os.Getenv("MCP_WRITES"))
 	if h.Config != nil {
 		if m.Token == "" {
 			m.Token = h.Config.MCPToken
@@ -73,8 +95,30 @@ func newMCPHandler(h *Handler) *MCPHandler {
 		if m.UserID == "" {
 			m.UserID = h.Config.MCPUserID
 		}
+		if _, ok := os.LookupEnv("MCP_WRITES"); !ok {
+			m.Writes = h.Config.MCPWrites
+		}
 	}
 	return m
+}
+
+func mcpWritesTruthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "enabled":
+		return true
+	default:
+		return false
+	}
+}
+
+// writesEnabled reads the gate live when the environment variable is set, so
+// flipping MCP_WRITES takes effect without rebuilding the handler. When it is
+// unset the startup/config snapshot applies.
+func (m *MCPHandler) writesEnabled() bool {
+	if v, ok := os.LookupEnv("MCP_WRITES"); ok {
+		return mcpWritesTruthy(v)
+	}
+	return m.Writes
 }
 
 type mcpRPCRequest struct {
@@ -226,14 +270,14 @@ func (m *MCPHandler) dispatch(ctx context.Context, req mcpRPCRequest) (any, *mcp
 				"name":    mcpServerName,
 				"version": mcpServerVersion,
 			},
-			"instructions": "Read-only access to the primary user's board game shelf: collection, games, plays, play statistics, loans, acquisition pipeline, and venues. Use list_games or get_game to inspect the shelf, list_plays and get_play_stats for play history, list_loans for borrowed games, collection_stats for overview figures, pipeline for acquisition states, and list_venues for play locations.",
+			"instructions": m.instructions(),
 		}, nil
 
 	case "ping":
 		return map[string]any{}, nil
 
 	case "tools/list":
-		return map[string]any{"tools": mcpToolDefinitions()}, nil
+		return map[string]any{"tools": m.toolDefinitions()}, nil
 
 	case "tools/call":
 		var params struct {
@@ -243,7 +287,7 @@ func (m *MCPHandler) dispatch(ctx context.Context, req mcpRPCRequest) (any, *mcp
 		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
 			return nil, &mcpRPCError{Code: -32602, Message: "tools/call requires a tool name"}
 		}
-		if !mcpToolExists(params.Name) {
+		if !m.toolExists(params.Name) {
 			return nil, &mcpRPCError{Code: -32602, Message: fmt.Sprintf("unknown tool: %s", params.Name)}
 		}
 		result, err := m.callTool(ctx, params.Name, params.Arguments)
@@ -261,6 +305,14 @@ func (m *MCPHandler) dispatch(ctx context.Context, req mcpRPCRequest) (any, *mcp
 		}
 		return nil, &mcpRPCError{Code: -32601, Message: fmt.Sprintf("method not found: %s", req.Method)}
 	}
+}
+
+func (m *MCPHandler) instructions() string {
+	base := "Read-only access to the primary user's board game shelf: collection, games, plays, play statistics, loans, acquisition pipeline, and venues. Use list_games or get_game to inspect the shelf, list_plays and get_play_stats for play history, list_loans for borrowed games, collection_stats for overview figures, pipeline for acquisition states, and list_venues for play locations."
+	if !m.writesEnabled() {
+		return base
+	}
+	return base + " Write tools are enabled for the same primary user: update collection entries, record/edit/delete local plays, lend/return games, remove a player name from the primary user's plays, start a collection sync, manage year-review share links and analytics opt-out, and register/unregister this user's push device."
 }
 
 func mcpToolErrorResult(message string) map[string]any {
@@ -305,7 +357,24 @@ func mcpLimitSchema() map[string]any {
 	}
 }
 
-func mcpToolDefinitions() []map[string]any {
+func (m *MCPHandler) toolDefinitions() []map[string]any {
+	defs := mcpReadToolDefinitions()
+	if m.writesEnabled() {
+		defs = append(defs, mcpWriteToolDefinitions()...)
+	}
+	return defs
+}
+
+func (m *MCPHandler) toolExists(name string) bool {
+	for _, t := range m.toolDefinitions() {
+		if t["name"] == name {
+			return true
+		}
+	}
+	return false
+}
+
+func mcpReadToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "list_games",
@@ -376,13 +445,152 @@ func mcpToolDefinitions() []map[string]any {
 	}
 }
 
-func mcpToolExists(name string) bool {
-	for _, t := range mcpToolDefinitions() {
-		if t["name"] == name {
-			return true
-		}
+func mcpPlayPlayerSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"name":          map[string]any{"type": "string", "description": "Player display name."},
+			"score":         map[string]any{"type": "string", "description": "Optional score or notes."},
+			"is_winner":     map[string]any{"type": "boolean", "description": "Whether this player won."},
+			"is_first_play": map[string]any{"type": "boolean", "description": "Whether this was the player's first play of the game."},
+		},
+		"required": []string{"name"},
 	}
-	return false
+}
+
+func mcpWriteToolDefinitions() []map[string]any {
+	return []map[string]any{
+		{
+			"name":        "update_collection",
+			"description": "Update shelf fields for a game that already exists for the primary user. Only supplied fields change; rating accepts 1-10 in half-point steps or clear_rating, price_paid_cents is cleared with clear_price. Applies the same validation as the REST API.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"id":               map[string]any{"type": "integer", "minimum": 1, "description": "Game ID from list_games."},
+				"owned":            map[string]any{"type": "boolean", "description": "Mark the game owned or not owned."},
+				"wishlist":         map[string]any{"type": "boolean", "description": "Wishlist flag."},
+				"want_to_play":     map[string]any{"type": "boolean", "description": "Want-to-play flag."},
+				"preordered":       map[string]any{"type": "boolean", "description": "Preordered flag."},
+				"for_trade":        map[string]any{"type": "boolean", "description": "For-trade flag."},
+				"favorite":         map[string]any{"type": "boolean", "description": "Favorite flag."},
+				"rating":           map[string]any{"type": "number", "minimum": 1, "maximum": 10, "description": "Personal rating from 1 to 10 in half-point steps."},
+				"clear_rating":     map[string]any{"type": "boolean", "description": "Remove the personal rating."},
+				"notes":            map[string]any{"type": "string", "description": "Free-text notes."},
+				"setup_notes":      map[string]any{"type": "string", "description": "Setup guide (max 5000 characters)."},
+				"acquisition_date": map[string]any{"type": "string", "description": "Acquisition date as YYYY-MM-DD, or an empty string to clear."},
+				"price_paid_cents": map[string]any{"type": "integer", "minimum": 0, "description": "Price paid in minor currency units (cents/pence)."},
+				"clear_price":      map[string]any{"type": "boolean", "description": "Remove the recorded price."},
+				"location":         map[string]any{"type": "string", "description": "Physical storage location."},
+				"condition":        map[string]any{"type": "string", "description": "Condition notes."},
+			}, "id"),
+		},
+		{
+			"name":        "create_play",
+			"description": "Record a local play for a game on the primary user's shelf. Applies the same validation as the REST API, including no future dates, duration 0-1440 minutes, quantity 1-50, at most 20 players and client_play_id idempotency.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"game_id":          map[string]any{"type": "integer", "minimum": 1, "description": "Game ID on the primary user's shelf."},
+				"played_at":        map[string]any{"type": "string", "description": "Play date as YYYY-MM-DD, not in the future."},
+				"location":         map[string]any{"type": "string", "description": "Where the play happened."},
+				"duration_minutes": map[string]any{"type": "integer", "minimum": 0, "maximum": 1440, "description": "Duration in minutes (0-1440)."},
+				"quantity":         map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Number of plays in this session (default 1)."},
+				"notes":            map[string]any{"type": "string", "description": "Play notes."},
+				"players":          map[string]any{"type": "array", "maxItems": 20, "items": mcpPlayPlayerSchema(), "description": "Players and optional scores/winners."},
+				"client_play_id":   map[string]any{"type": "string", "maxLength": 128, "description": "Optional idempotency key; retrying returns the original play."},
+			}, "game_id", "played_at"),
+		},
+		{
+			"name":        "update_play",
+			"description": "Update a locally-recorded play belonging to the primary user. Imported BoardGameGeek plays are immutable and cannot be edited. Omitted fields keep their current values.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"id":               map[string]any{"type": "string", "description": "Play ID from list_plays."},
+				"game_id":          map[string]any{"type": "integer", "minimum": 1, "description": "Move the play to another game on the shelf."},
+				"played_at":        map[string]any{"type": "string", "description": "Play date as YYYY-MM-DD, not in the future."},
+				"location":         map[string]any{"type": "string", "description": "Where the play happened."},
+				"duration_minutes": map[string]any{"type": "integer", "minimum": 0, "maximum": 1440, "description": "Duration in minutes (0-1440)."},
+				"quantity":         map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Number of plays in this session (1-50)."},
+				"notes":            map[string]any{"type": "string", "description": "Play notes."},
+				"players":          map[string]any{"type": "array", "maxItems": 20, "items": mcpPlayPlayerSchema(), "description": "Replacement player list."},
+			}, "id"),
+		},
+		{
+			"name":        "delete_play",
+			"description": "Delete a locally-recorded play belonging to the primary user. Imported BoardGameGeek plays cannot be deleted.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"id": map[string]any{"type": "string", "description": "Play ID from list_plays."},
+			}, "id"),
+		},
+		{
+			"name":        "lend_game",
+			"description": "Record an open loan of an owned game to a borrower for the primary user. Applies the same validation as the REST API, including one open loan per game.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"game_id":  map[string]any{"type": "integer", "minimum": 1, "description": "Owned game ID."},
+				"borrower": map[string]any{"type": "string", "description": "Borrower name (required)."},
+				"contact":  map[string]any{"type": "string", "description": "Optional contact details."},
+				"lent_at":  map[string]any{"type": "string", "description": "Lend date as YYYY-MM-DD (default today)."},
+				"due_at":   map[string]any{"type": "string", "description": "Due date as YYYY-MM-DD."},
+				"notes":    map[string]any{"type": "string", "description": "Loan notes."},
+			}, "game_id", "borrower"),
+		},
+		{
+			"name":        "return_loan",
+			"description": "Mark an open loan belonging to the primary user as returned.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"id":          map[string]any{"type": "integer", "minimum": 1, "description": "Loan ID from list_loans."},
+				"returned_at": map[string]any{"type": "string", "description": "Return date as YYYY-MM-DD (default today)."},
+			}, "id"),
+		},
+		{
+			"name":        "remove_player",
+			"description": "Remove or anonymise a free-text player name in the primary user's played sessions only. Other accounts' plays are never touched.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"name": map[string]any{"type": "string", "description": "Exact player name to remove (case-insensitive)."},
+				"mode": map[string]any{"type": "string", "enum": []string{"remove", "anonymise"}, "description": "Remove rows or rename them to Removed player (default remove)."},
+			}, "name"),
+		},
+		{
+			"name":        "start_sync",
+			"description": "Start a background BoardGameGeek collection and plays sync for the primary user. Requires a connected BGG username and no sync already running.",
+			"inputSchema": mcpInputSchema(map[string]any{}),
+		},
+		{
+			"name":        "create_year_share",
+			"description": "Create a public year-in-review share link for one of the primary user's years that has a recap.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"year":            map[string]any{"type": "integer", "minimum": 1, "description": "Recap year."},
+				"include_players": map[string]any{"type": "boolean", "description": "Whether the public recap names players."},
+			}, "year"),
+		},
+		{
+			"name":        "revoke_year_share",
+			"description": "Revoke one of the primary user's year-in-review share links so the public URL stops working.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"id": map[string]any{"type": "integer", "minimum": 1, "description": "Share ID."},
+			}, "id"),
+		},
+		{
+			"name":        "set_privacy",
+			"description": "Set the primary user's analytics opt-out preference.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"analytics_opt_out": map[string]any{"type": "boolean", "description": "True to disable optional analytics for this user."},
+			}, "analytics_opt_out"),
+		},
+		{
+			"name":        "register_push_device",
+			"description": "Register or refresh a push notification device token for the primary user. The token is stored and never returned.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"token":       map[string]any{"type": "string", "description": "FCM registration token."},
+				"platform":    map[string]any{"type": "string", "enum": []string{"android"}, "description": "Device platform (android)."},
+				"device_name": map[string]any{"type": "string", "description": "Optional device label."},
+				"app_version": map[string]any{"type": "string", "description": "Optional app version."},
+			}, "token"),
+		},
+		{
+			"name":        "unregister_push_device",
+			"description": "Remove a push notification device token owned by the primary user.",
+			"inputSchema": mcpInputSchema(map[string]any{
+				"token": map[string]any{"type": "string", "description": "FCM registration token to remove."},
+			}, "token"),
+		},
+	}
 }
 
 func decodeMCPArgs(raw json.RawMessage, dst any) error {
@@ -391,6 +599,26 @@ func decodeMCPArgs(raw json.RawMessage, dst any) error {
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return fmt.Errorf("invalid tool arguments: %v", err)
+	}
+	return nil
+}
+
+// decodeMCPWriteArgs decodes write-tool arguments strictly: unknown fields,
+// wrong types and trailing data are rejected so a typo cannot silently drop a
+// requested change.
+func decodeMCPWriteArgs(raw json.RawMessage, dst any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid tool arguments: %v", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return fmt.Errorf("invalid tool arguments: unexpected trailing data")
 	}
 	return nil
 }
@@ -455,6 +683,32 @@ func (m *MCPHandler) callTool(ctx context.Context, name string, rawArgs json.Raw
 		return m.toolPipeline(ctx, userID, rawArgs)
 	case "list_venues":
 		return m.toolListVenues(ctx, userID, rawArgs)
+	case "update_collection":
+		return m.toolUpdateCollection(ctx, userID, rawArgs)
+	case "create_play":
+		return m.toolCreatePlay(ctx, userID, rawArgs)
+	case "update_play":
+		return m.toolUpdatePlay(ctx, userID, rawArgs)
+	case "delete_play":
+		return m.toolDeletePlay(ctx, userID, rawArgs)
+	case "lend_game":
+		return m.toolLendGame(ctx, userID, rawArgs)
+	case "return_loan":
+		return m.toolReturnLoan(ctx, userID, rawArgs)
+	case "remove_player":
+		return m.toolRemovePlayer(ctx, userID, rawArgs)
+	case "start_sync":
+		return m.toolStartSync(ctx, userID, rawArgs)
+	case "create_year_share":
+		return m.toolCreateYearShare(ctx, userID, rawArgs)
+	case "revoke_year_share":
+		return m.toolRevokeYearShare(ctx, userID, rawArgs)
+	case "set_privacy":
+		return m.toolSetPrivacy(ctx, userID, rawArgs)
+	case "register_push_device":
+		return m.toolRegisterPushDevice(ctx, userID, rawArgs)
+	case "unregister_push_device":
+		return m.toolUnregisterPushDevice(ctx, userID, rawArgs)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -938,4 +1192,542 @@ func (m *MCPHandler) toolListVenues(ctx context.Context, userID string, rawArgs 
 		"count":  len(out),
 		"total":  total,
 	}, nil
+}
+
+func (m *MCPHandler) userTimezone(ctx context.Context, userID string) string {
+	if m.Auth != nil {
+		if settings, err := m.Auth.Settings(ctx, userID); err == nil && strings.TrimSpace(settings.Timezone) != "" {
+			return settings.Timezone
+		}
+	}
+	if m.Config != nil && strings.TrimSpace(m.Config.Timezone) != "" {
+		return m.Config.Timezone
+	}
+	return "UTC"
+}
+
+type mcpPlayPlayer struct {
+	Name     string `json:"name"`
+	Score    string `json:"score"`
+	IsWinner bool   `json:"is_winner"`
+	IsFirst  bool   `json:"is_first_play"`
+}
+
+func toPlayPlayers(in []mcpPlayPlayer) []plays.Player {
+	out := make([]plays.Player, 0, len(in))
+	for _, p := range in {
+		out = append(out, plays.Player{Name: strings.TrimSpace(p.Name), Score: strings.TrimSpace(p.Score), IsWinner: p.IsWinner, IsFirst: p.IsFirst})
+	}
+	return out
+}
+
+func mcpPlayValidationText(err error) string {
+	msg := err.Error()
+	for _, prefix := range []string{plays.ErrInvalid.Error() + ": ", plays.ErrInvalid.Error()} {
+		msg = strings.TrimPrefix(msg, prefix)
+	}
+	return msg
+}
+
+func mcpLoanValidationText(err error) string {
+	msg := err.Error()
+	for _, prefix := range []string{"loans: invalid loan: ", "loans: "} {
+		msg = strings.TrimPrefix(msg, prefix)
+	}
+	return msg
+}
+
+func (m *MCPHandler) toolUpdateCollection(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID              int64    `json:"id"`
+		Owned           *bool    `json:"owned"`
+		Wishlist        *bool    `json:"wishlist"`
+		WantToPlay      *bool    `json:"want_to_play"`
+		Preordered      *bool    `json:"preordered"`
+		ForTrade        *bool    `json:"for_trade"`
+		Favorite        *bool    `json:"favorite"`
+		Rating          *float64 `json:"rating"`
+		ClearRating     bool     `json:"clear_rating"`
+		Notes           *string  `json:"notes"`
+		SetupNotes      *string  `json:"setup_notes"`
+		AcquisitionDate *string  `json:"acquisition_date"`
+		PricePaidCents  *int     `json:"price_paid_cents"`
+		ClearPrice      bool     `json:"clear_price"`
+		Location        *string  `json:"location"`
+		Condition       *string  `json:"condition"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.ID <= 0 {
+		return nil, fmt.Errorf("id is required and must be a positive integer")
+	}
+	if _, err := m.Games.Get(ctx, userID, args.ID); err != nil {
+		if errors.Is(err, collection.ErrNotFound) {
+			return nil, fmt.Errorf("game %d not found", args.ID)
+		}
+		slog.Warn("mcp: update_collection lookup", "error", err)
+		return nil, fmt.Errorf("failed to load game")
+	}
+	patch := collection.CollectionPatch{
+		Owned: args.Owned, Wishlist: args.Wishlist, WantToPlay: args.WantToPlay,
+		Preordered: args.Preordered, ForTrade: args.ForTrade, Favorite: args.Favorite,
+		UserRating: args.Rating, ClearRating: args.ClearRating,
+		Notes: args.Notes, SetupNotes: args.SetupNotes, AcquisitionDate: args.AcquisitionDate,
+		PricePaid: args.PricePaidCents, ClearPrice: args.ClearPrice,
+		Location: args.Location, Condition: args.Condition,
+	}
+	if err := m.Games.Apply(ctx, userID, args.ID, patch); err != nil {
+		if errors.Is(err, collection.ErrNotFound) {
+			return nil, fmt.Errorf("game %d not found", args.ID)
+		}
+		msg := err.Error()
+		for _, prefix := range []string{"cannot set and clear", "rating must be", "setup guide must be", "acquisition date must be", "price cannot be negative"} {
+			if strings.HasPrefix(msg, prefix) {
+				return nil, errors.New(msg)
+			}
+		}
+		slog.Warn("mcp: update_collection", "error", err)
+		return nil, fmt.Errorf("failed to update collection")
+	}
+	game, err := m.Games.Get(ctx, userID, args.ID)
+	if err != nil {
+		slog.Warn("mcp: update_collection reload", "error", err)
+		return nil, fmt.Errorf("failed to reload game")
+	}
+	return map[string]any{"game": toMCPGame(game.GameCard)}, nil
+}
+
+func (m *MCPHandler) toolCreatePlay(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		GameID          int64           `json:"game_id"`
+		PlayedAt        string          `json:"played_at"`
+		Location        string          `json:"location"`
+		DurationMinutes *int            `json:"duration_minutes"`
+		Quantity        *int            `json:"quantity"`
+		Notes           string          `json:"notes"`
+		Players         []mcpPlayPlayer `json:"players"`
+		ClientPlayID    string          `json:"client_play_id"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.GameID <= 0 {
+		return nil, fmt.Errorf("game_id is required and must be a positive integer")
+	}
+	if strings.TrimSpace(args.PlayedAt) == "" {
+		return nil, fmt.Errorf("played_at is required as YYYY-MM-DD")
+	}
+	duration := 0
+	if args.DurationMinutes != nil {
+		duration = *args.DurationMinutes
+	}
+	if duration < 0 || duration > 1440 {
+		return nil, fmt.Errorf("duration_minutes must be between 0 and 1440")
+	}
+	quantity := 1
+	if args.Quantity != nil {
+		quantity = *args.Quantity
+	}
+	if quantity < 1 || quantity > 50 {
+		return nil, fmt.Errorf("quantity must be between 1 and 50")
+	}
+	if len(args.Players) > 20 {
+		return nil, fmt.Errorf("at most 20 players are supported")
+	}
+	if len([]rune(strings.TrimSpace(args.ClientPlayID))) > 128 {
+		return nil, fmt.Errorf("client_play_id must be 128 characters or fewer")
+	}
+	in := plays.Input{
+		GameID: args.GameID, PlayedAt: strings.TrimSpace(args.PlayedAt), Location: args.Location,
+		Duration: duration, Quantity: quantity, Notes: args.Notes,
+		Players: toPlayPlayers(args.Players), ClientID: args.ClientPlayID,
+	}
+	play, err := m.Plays.Create(ctx, userID, in, m.userTimezone(ctx, userID))
+	if err != nil {
+		if errors.Is(err, plays.ErrInvalid) {
+			return nil, errors.New(mcpPlayValidationText(err))
+		}
+		slog.Warn("mcp: create_play", "error", err)
+		return nil, fmt.Errorf("failed to create play")
+	}
+	return map[string]any{"play": toMCPPlay(*play)}, nil
+}
+
+func (m *MCPHandler) toolUpdatePlay(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID              string           `json:"id"`
+		GameID          *int64           `json:"game_id"`
+		PlayedAt        *string          `json:"played_at"`
+		Location        *string          `json:"location"`
+		DurationMinutes *int             `json:"duration_minutes"`
+		Quantity        *int             `json:"quantity"`
+		Notes           *string          `json:"notes"`
+		Players         *[]mcpPlayPlayer `json:"players"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(args.ID)
+	if id == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	current, err := m.Plays.Get(ctx, userID, id)
+	if err != nil {
+		if errors.Is(err, plays.ErrNotFound) {
+			return nil, fmt.Errorf("play %s not found", id)
+		}
+		slog.Warn("mcp: update_play lookup", "error", err)
+		return nil, fmt.Errorf("failed to load play")
+	}
+	if current.Origin != "local" {
+		return nil, fmt.Errorf("plays imported from BoardGameGeek cannot be edited")
+	}
+	in := plays.Input{
+		GameID: current.GameID, PlayedAt: current.PlayedAt, Location: current.Location,
+		Duration: current.Duration, Quantity: current.Quantity, Notes: current.Notes,
+		Players: current.Players,
+	}
+	if args.GameID != nil {
+		if *args.GameID <= 0 {
+			return nil, fmt.Errorf("game_id must be a positive integer")
+		}
+		in.GameID = *args.GameID
+	}
+	if args.PlayedAt != nil {
+		if strings.TrimSpace(*args.PlayedAt) == "" {
+			return nil, fmt.Errorf("played_at must be YYYY-MM-DD")
+		}
+		in.PlayedAt = strings.TrimSpace(*args.PlayedAt)
+	}
+	if args.Location != nil {
+		in.Location = *args.Location
+	}
+	if args.DurationMinutes != nil {
+		if *args.DurationMinutes < 0 || *args.DurationMinutes > 1440 {
+			return nil, fmt.Errorf("duration_minutes must be between 0 and 1440")
+		}
+		in.Duration = *args.DurationMinutes
+	}
+	if args.Quantity != nil {
+		if *args.Quantity < 1 || *args.Quantity > 50 {
+			return nil, fmt.Errorf("quantity must be between 1 and 50")
+		}
+		in.Quantity = *args.Quantity
+	}
+	if args.Notes != nil {
+		in.Notes = *args.Notes
+	}
+	if args.Players != nil {
+		if len(*args.Players) > 20 {
+			return nil, fmt.Errorf("at most 20 players are supported")
+		}
+		in.Players = toPlayPlayers(*args.Players)
+	}
+	updated, err := m.Plays.Update(ctx, userID, id, in, m.userTimezone(ctx, userID))
+	if err != nil {
+		if errors.Is(err, plays.ErrInvalid) {
+			return nil, errors.New(mcpPlayValidationText(err))
+		}
+		if errors.Is(err, plays.ErrNotFound) {
+			return nil, fmt.Errorf("play %s not found or imported from BoardGameGeek", id)
+		}
+		slog.Warn("mcp: update_play", "error", err)
+		return nil, fmt.Errorf("failed to update play")
+	}
+	return map[string]any{"play": toMCPPlay(*updated)}, nil
+}
+
+func (m *MCPHandler) toolDeletePlay(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID string `json:"id"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(args.ID)
+	if id == "" {
+		return nil, fmt.Errorf("id is required")
+	}
+	current, err := m.Plays.Get(ctx, userID, id)
+	if err != nil {
+		if errors.Is(err, plays.ErrNotFound) {
+			return nil, fmt.Errorf("play %s not found", id)
+		}
+		slog.Warn("mcp: delete_play lookup", "error", err)
+		return nil, fmt.Errorf("failed to load play")
+	}
+	if current.Origin != "local" {
+		return nil, fmt.Errorf("plays imported from BoardGameGeek cannot be deleted")
+	}
+	if err := m.Plays.Delete(ctx, userID, id); err != nil {
+		if errors.Is(err, plays.ErrNotFound) {
+			return nil, fmt.Errorf("play %s not found or imported from BoardGameGeek", id)
+		}
+		slog.Warn("mcp: delete_play", "error", err)
+		return nil, fmt.Errorf("failed to delete play")
+	}
+	return map[string]any{"deleted": true, "id": id}, nil
+}
+
+func (m *MCPHandler) toolLendGame(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		GameID   int64  `json:"game_id"`
+		Borrower string `json:"borrower"`
+		Contact  string `json:"contact"`
+		LentAt   string `json:"lent_at"`
+		DueAt    string `json:"due_at"`
+		Notes    string `json:"notes"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.GameID <= 0 {
+		return nil, fmt.Errorf("game_id is required and must be a positive integer")
+	}
+	loan, err := m.Loans.Lend(ctx, userID, loans.NewLoan{
+		GameID: args.GameID, Borrower: args.Borrower, Contact: args.Contact,
+		LentAt: args.LentAt, DueAt: args.DueAt, Notes: args.Notes,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, loans.ErrOpenLoanExists):
+			return nil, fmt.Errorf("that game already has an open loan; mark it returned first")
+		case errors.Is(err, loans.ErrNotOwned):
+			return nil, fmt.Errorf("the game must be on the primary user's owned shelf")
+		case errors.Is(err, loans.ErrInvalid):
+			return nil, errors.New(mcpLoanValidationText(err))
+		default:
+			slog.Warn("mcp: lend_game", "error", err)
+			return nil, fmt.Errorf("failed to lend game")
+		}
+	}
+	return map[string]any{"loan": toMCPLoan(*loan)}, nil
+}
+
+func (m *MCPHandler) toolReturnLoan(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID         int64  `json:"id"`
+		ReturnedAt string `json:"returned_at"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.ID <= 0 {
+		return nil, fmt.Errorf("id is required and must be a positive integer")
+	}
+	loan, err := m.Loans.Return(ctx, userID, args.ID, args.ReturnedAt)
+	if err != nil {
+		switch {
+		case errors.Is(err, loans.ErrNotFound):
+			return nil, fmt.Errorf("loan %d not found", args.ID)
+		case errors.Is(err, loans.ErrInvalid):
+			return nil, errors.New(mcpLoanValidationText(err))
+		default:
+			slog.Warn("mcp: return_loan", "error", err)
+			return nil, fmt.Errorf("failed to return loan")
+		}
+	}
+	return map[string]any{"loan": toMCPLoan(*loan)}, nil
+}
+
+func (m *MCPHandler) toolRemovePlayer(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Name string `json:"name"`
+		Mode string `json:"mode"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(args.Name)
+	if name == "" {
+		return nil, fmt.Errorf("name is required")
+	}
+	mode := strings.ToLower(strings.TrimSpace(args.Mode))
+	if mode == "" {
+		mode = "remove"
+	}
+	if mode != "remove" && mode != "anonymise" {
+		return nil, fmt.Errorf("mode must be remove or anonymise")
+	}
+	if m.Account == nil {
+		return nil, fmt.Errorf("player removal is not configured")
+	}
+	// Always scope to the primary user's own plays. Even when that user is an
+	// administrator, the MCP surface must never mutate another account's log.
+	changed, err := m.Account.RemovePlayerName(ctx, userID, false, name, mode == "anonymise")
+	if err != nil {
+		if errors.Is(err, account.ErrInvalid) {
+			return nil, errors.New(err.Error())
+		}
+		slog.Warn("mcp: remove_player", "error", err)
+		return nil, fmt.Errorf("failed to remove player")
+	}
+	return map[string]any{"changed": changed, "name": name, "mode": mode}, nil
+}
+
+func (m *MCPHandler) toolStartSync(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct{}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if m.Sync == nil {
+		return nil, fmt.Errorf("sync service is not configured")
+	}
+	run, err := m.Sync.Start(userID, "api")
+	if err != nil {
+		switch {
+		case errors.Is(err, collection.ErrNoBGGUsername):
+			return nil, fmt.Errorf("connect a BoardGameGeek username in settings first")
+		case errors.Is(err, collection.ErrSyncRunning):
+			return nil, fmt.Errorf("a sync is already running")
+		default:
+			slog.Warn("mcp: start_sync", "error", err)
+			return nil, fmt.Errorf("failed to start sync")
+		}
+	}
+	return map[string]any{"run": map[string]any{
+		"id": run.ID, "status": run.Status, "phase": run.Phase,
+		"trigger": run.Trigger, "started_at": run.StartedAt,
+	}}, nil
+}
+
+func (m *MCPHandler) toolCreateYearShare(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Year           int  `json:"year"`
+		IncludePlayers bool `json:"include_players"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.Year <= 0 {
+		return nil, fmt.Errorf("year is required and must be a positive integer")
+	}
+	if m.YearReview == nil {
+		return nil, fmt.Errorf("year review sharing is not configured")
+	}
+	loc := yearreview.Location(m.userTimezone(ctx, userID))
+	if _, err := yearreview.ComputeAt(ctx, m.DB, userID, args.Year, loc); err != nil {
+		if errors.Is(err, yearreview.ErrYearOutOfRange) {
+			return nil, fmt.Errorf("that year has no recap to share")
+		}
+		slog.Warn("mcp: create_year_share validate", "error", err)
+		return nil, fmt.Errorf("failed to build year recap")
+	}
+	share, err := m.YearReview.Create(ctx, userID, args.Year, args.IncludePlayers)
+	if err != nil {
+		slog.Warn("mcp: create_year_share", "error", err)
+		return nil, fmt.Errorf("failed to create year share")
+	}
+	out := map[string]any{
+		"id": share.ID, "year": share.Year, "token": share.Token,
+		"include_players": share.IncludePlayers, "created_at": share.CreatedAt,
+	}
+	if m.Config != nil && strings.TrimSpace(m.Config.BaseURL) != "" {
+		out["url"] = strings.TrimRight(m.Config.BaseURL, "/") + "/s/" + share.Token
+	}
+	return map[string]any{"share": out}, nil
+}
+
+func (m *MCPHandler) toolRevokeYearShare(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		ID int64 `json:"id"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.ID <= 0 {
+		return nil, fmt.Errorf("id is required and must be a positive integer")
+	}
+	if m.YearReview == nil {
+		return nil, fmt.Errorf("year review sharing is not configured")
+	}
+	if err := m.YearReview.Revoke(ctx, userID, args.ID); err != nil {
+		if errors.Is(err, yearreview.ErrNotFound) {
+			return nil, fmt.Errorf("share %d not found", args.ID)
+		}
+		slog.Warn("mcp: revoke_year_share", "error", err)
+		return nil, fmt.Errorf("failed to revoke year share")
+	}
+	return map[string]any{"revoked": true, "id": args.ID}, nil
+}
+
+func (m *MCPHandler) toolSetPrivacy(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		AnalyticsOptOut *bool `json:"analytics_opt_out"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	if args.AnalyticsOptOut == nil {
+		return nil, fmt.Errorf("analytics_opt_out is required")
+	}
+	if m.Auth == nil {
+		return nil, fmt.Errorf("privacy settings are not configured")
+	}
+	if err := m.Auth.SetAnalyticsOptOut(ctx, userID, *args.AnalyticsOptOut); err != nil {
+		slog.Warn("mcp: set_privacy", "error", err)
+		return nil, fmt.Errorf("failed to save privacy setting")
+	}
+	return map[string]any{"analytics_opt_out": *args.AnalyticsOptOut}, nil
+}
+
+func (m *MCPHandler) toolRegisterPushDevice(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Token      string `json:"token"`
+		Platform   string `json:"platform"`
+		DeviceName string `json:"device_name"`
+		AppVersion string `json:"app_version"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	token := strings.TrimSpace(args.Token)
+	if token == "" {
+		return nil, fmt.Errorf("token is required")
+	}
+	platform := strings.ToLower(strings.TrimSpace(args.Platform))
+	if platform == "" {
+		platform = "android"
+	}
+	if platform != "android" {
+		return nil, fmt.Errorf("platform must be android")
+	}
+	if m.Push == nil {
+		return nil, fmt.Errorf("push device registration is not configured")
+	}
+	device, err := m.Push.UpsertDevice(ctx, userID, push.Device{
+		Token: token, Platform: platform,
+		DeviceName: strings.TrimSpace(args.DeviceName), AppVersion: strings.TrimSpace(args.AppVersion),
+	})
+	if err != nil {
+		slog.Warn("mcp: register_push_device", "error", err)
+		return nil, fmt.Errorf("failed to register push device")
+	}
+	// Never echo the registration token back through the MCP response.
+	return map[string]any{"device": map[string]any{
+		"id": device.ID, "platform": device.Platform,
+		"device_name": device.DeviceName, "app_version": device.AppVersion,
+	}}, nil
+}
+
+func (m *MCPHandler) toolUnregisterPushDevice(ctx context.Context, userID string, rawArgs json.RawMessage) (any, error) {
+	var args struct {
+		Token string `json:"token"`
+	}
+	if err := decodeMCPWriteArgs(rawArgs, &args); err != nil {
+		return nil, err
+	}
+	token := strings.TrimSpace(args.Token)
+	if token == "" {
+		return nil, fmt.Errorf("token is required")
+	}
+	if m.Push == nil {
+		return nil, fmt.Errorf("push device registration is not configured")
+	}
+	if err := m.Push.DeleteDevice(ctx, userID, token); err != nil {
+		slog.Warn("mcp: unregister_push_device", "error", err)
+		return nil, fmt.Errorf("failed to unregister push device")
+	}
+	return map[string]any{"removed": true}, nil
 }
