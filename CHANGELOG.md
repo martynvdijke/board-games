@@ -1,3 +1,5 @@
+## [1.22.4](https://github.com/martynvdijke/board-games/compare/v1.22.3...v1.22.4) (2026-12-26)
+
 ## [1.22.3](https://github.com/martynvdijke/board-games/compare/v1.22.2...v1.22.3) (2026-12-26)
 
 
