@@ -1,3 +1,10 @@
+## [1.22.3](https://github.com/martynvdijke/board-games/compare/v1.22.2...v1.22.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **play-store:** publish releases to the closed testing track by default ([4982cd1](https://github.com/martynvdijke/board-games/commit/4982cd1c8d9b2801c0792c5cfb0acf9b0cc03a71))
+
 ## [1.22.2](https://github.com/martynvdijke/board-games/compare/v1.22.1...v1.22.2) (2026-12-25)
 
 ## [1.22.1](https://github.com/martynvdijke/board-games/compare/v1.22.0...v1.22.1) (2026-12-25)
