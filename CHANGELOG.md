@@ -1,3 +1,10 @@
+## [1.22.5](https://github.com/martynvdijke/board-games/compare/v1.22.4...v1.22.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **notifications:** stop sending a notification when a BGG sync finishes ([856d500](https://github.com/martynvdijke/board-games/commit/856d500dc382460dba453f37c7f37731194dcfd9))
+
 ## [1.22.4](https://github.com/martynvdijke/board-games/compare/v1.22.3...v1.22.4) (2026-12-26)
 
 ## [1.22.3](https://github.com/martynvdijke/board-games/compare/v1.22.2...v1.22.3) (2026-12-26)
