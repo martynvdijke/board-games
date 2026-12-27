@@ -1,3 +1,10 @@
+# [1.23.0](https://github.com/martynvdijke/board-games/compare/v1.22.6...v1.23.0) (2026-12-27)
+
+
+### Features
+
+* **mobile:** add Android shelf scanner for games and locations ([b0b94b7](https://github.com/martynvdijke/board-games/commit/b0b94b702b2632114af2219329d2c1210fbc0dc5))
+
 ## [1.22.6](https://github.com/martynvdijke/board-games/compare/v1.22.5...v1.22.6) (2026-12-27)
 
 ## [1.22.5](https://github.com/martynvdijke/board-games/compare/v1.22.4...v1.22.5) (2026-12-27)
