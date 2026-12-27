@@ -1,3 +1,10 @@
+## [1.23.1](https://github.com/martynvdijke/board-games/compare/v1.23.0...v1.23.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **android:** add R8 rules for optional ML Kit scripts ([2c6008c](https://github.com/martynvdijke/board-games/commit/2c6008cd11324a021c61ffa04a4cc4da18285a55))
+
 # [1.23.0](https://github.com/martynvdijke/board-games/compare/v1.22.6...v1.23.0) (2026-12-27)
 
 
