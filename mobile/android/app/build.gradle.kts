@@ -60,6 +60,10 @@ android {
         release {
             // Falls back to the debug key for local builds without a keystore.
             signingConfig = releaseSigningConfig
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
