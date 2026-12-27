@@ -90,7 +90,6 @@ func run() error {
 	loanRepo.SetIdleDays(cfg.LoanIdleReminderDays)
 	bggClient := bgg.NewClient(cfg.BGGBaseURL, cfg.BGGUserAgent, cfg.BGGRequestsPerSecond)
 	syncService := collection.NewSyncService(database, bggClient, games, playRepo, cfg)
-	syncService.SetNotifier(notifier)
 	// A game that leaves the collection must not keep an open loan: close it
 	// with an explanatory note as soon as the sync has rewritten ownership.
 	syncService.OnCollectionChanged = func(ctx context.Context, userID string) error {

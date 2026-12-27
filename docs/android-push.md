@@ -19,7 +19,7 @@ Firebase console ──service account JSON──▶ Admin → Settings → Push
                        │
                   Android app ──POST /api/v1/push/devices (authed)──▶ push_devices
                        │
-             server event (play logged, sync finished, loan due)
+             server event (play logged, loan due)
                        │
                        └──▶ internal/push → FCM HTTP v1 → devices
 ```
@@ -107,7 +107,6 @@ Push uses the same events as the existing Telegram notifier:
 | Event | Source |
 |---|---|
 | A play is logged | `internal/plays` |
-| A BoardGameGeek sync finishes | `internal/collection` |
 | A loan is due for a reminder | `internal/loans` |
 
 ## Troubleshooting

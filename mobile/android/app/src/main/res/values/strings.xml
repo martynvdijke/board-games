@@ -4,5 +4,5 @@
          MainActivity creates it at startup; the manifest points FCM at it. -->
     <string name="default_notification_channel_id" translatable="false">shelf_default</string>
     <string name="default_notification_channel_name">Shelf alerts</string>
-    <string name="default_notification_channel_description">Plays, sync results and loan reminders.</string>
+    <string name="default_notification_channel_description">Plays and loan reminders.</string>
 </resources>
