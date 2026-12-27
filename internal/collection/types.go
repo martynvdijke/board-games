@@ -33,6 +33,8 @@ type GameCard struct {
 	AcquisitionDate  string
 	IsExpansion      bool
 	Notes            string
+	Location         string
+	Barcode          string
 	PricePaid        *int     // pence; nil when unset
 	CostPerPlayPence *float64 // nil when undefined (no price or no recorded plays)
 	CostPerHourPence *float64 // nil when undefined (no price or no timed plays)
@@ -142,7 +144,6 @@ type GameDetail struct {
 	Notes       string
 	SetupNotes  string
 	SetupImages []SetupImage
-	Location    string
 	Condition   string
 	PricePaid   *int
 	RecentPlays []PlaySummary
@@ -177,6 +178,7 @@ type PlayPlayer struct {
 
 type Filters struct {
 	Query       string
+	Barcode     string
 	Players     int
 	MaxPlaytime int
 	MinWeight   float64
@@ -192,7 +194,7 @@ type Filters struct {
 }
 
 func (f Filters) HasFilters() bool {
-	return f.Query != "" || f.Players > 0 || f.MaxPlaytime > 0 || f.MinWeight > 0 || f.MaxWeight > 0 || f.Category != "" || f.Mechanic != "" || f.Status != ""
+	return f.Query != "" || f.Barcode != "" || f.Players > 0 || f.MaxPlaytime > 0 || f.MinWeight > 0 || f.MaxWeight > 0 || f.Category != "" || f.Mechanic != "" || f.Status != ""
 }
 
 // HasAdvancedFilters reports whether any filter hidden inside the advanced
@@ -204,6 +206,9 @@ func (f Filters) HasAdvancedFilters() bool {
 func (f Filters) ActiveFilterCount() int {
 	n := 0
 	if f.Query != "" {
+		n++
+	}
+	if f.Barcode != "" {
 		n++
 	}
 	if f.Players > 0 {
@@ -272,6 +277,8 @@ type CollectionPatch struct {
 	ClearPrice      bool
 	Location        *string
 	Condition       *string
+	Barcode         *string
+	ClearBarcode    bool
 }
 
 type MonthCount struct {

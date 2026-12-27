@@ -3,6 +3,10 @@
     <!-- Android 13+ asks the user before any notification is posted; the
          permission is requested from the app when notifications are enabled. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- The shelf scanner uses the camera for QR codes and cover OCR.
+         Camera access is optional so the app still installs on camera-less devices. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
         android:label="The Shelf"
         android:name="${applicationName}"

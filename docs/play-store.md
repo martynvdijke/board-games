@@ -67,8 +67,8 @@ Answer from the code, not aspiration. The current mapping:
 | App activity / in-app actions | Yes | No | App functionality | No | Plays, ratings, shelf state and sync history |
 | App info and performance / diagnostics | Yes if OTLP is configured | No | Diagnostics | Yes | Server and client OpenTelemetry spans; disabled when endpoint is empty |
 | Device or other IDs | No | No | — | — | No advertising ID, no push token |
-| Location | No | No | — | — | The app has INTERNET only; shelf/play locations are typed text, not device location |
-| Contacts / calendar / SMS / photos | No | No | — | — | Not requested |
+| Location | No | No | — | — | No device location; shelf/play locations are typed text |
+| Contacts / calendar / SMS / photos | No | No | — | — | No photo library access; camera images are processed on-device by the scanner for barcode/QR/OCR and are never uploaded |
 
 Security practices:
 
@@ -101,7 +101,10 @@ diagnostics.
 - `compileSdk` / `targetSdk` follow the Flutter SDK; the current Flutter stable
   targets **API 36**. Submit an Android App Bundle (`.aab`) targeting API 36 or
   newer, as Play requires.
-- Permissions: `INTERNET` only. No camera, location, contacts or notification
+- Minimum Android version: 7.0 (API 24).
+- Permissions: `INTERNET`, `POST_NOTIFICATIONS`, and `CAMERA`; the camera
+  hardware feature is optional. Camera permission is requested only when the
+  scanner is opened, never at launch. No location, contacts or photo-library
   permission is requested.
 - Cleartext traffic is disabled in the release manifest; debug builds may use
   `adb reverse` for local development.

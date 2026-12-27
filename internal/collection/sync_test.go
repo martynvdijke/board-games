@@ -110,7 +110,7 @@ func TestSyncImportsAndIsIdempotent(t *testing.T) {
 	}
 
 	// Local edits must survive a re-sync.
-	if _, err := service.DB.Exec(`UPDATE user_games SET notes='my note', user_rating=9, favorite=1 WHERE user_id=? AND game_id=?`, userID, gameID); err != nil {
+	if _, err := service.DB.Exec(`UPDATE user_games SET notes='my note', user_rating=9, favorite=1, location='Shelf A', barcode='9780141036144' WHERE user_id=? AND game_id=?`, userID, gameID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.Start(userID, "manual"); err != nil {
@@ -120,14 +120,14 @@ func TestSyncImportsAndIsIdempotent(t *testing.T) {
 	if run.Status != "success" {
 		t.Fatalf("second sync failed: %s (%s)", run.Status, run.Error)
 	}
-	var notes string
+	var notes, location, barcode string
 	var rating *float64
 	var favorite int
-	if err := service.DB.QueryRow(`SELECT notes,user_rating,favorite FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&notes, &rating, &favorite); err != nil {
+	if err := service.DB.QueryRow(`SELECT notes,user_rating,favorite,location,barcode FROM user_games WHERE user_id=? AND game_id=?`, userID, gameID).Scan(&notes, &rating, &favorite, &location, &barcode); err != nil {
 		t.Fatal(err)
 	}
-	if notes != "my note" || rating == nil || *rating != 9 || favorite != 1 {
-		t.Fatalf("local edits lost: notes=%q rating=%v favorite=%d", notes, rating, favorite)
+	if notes != "my note" || rating == nil || *rating != 9 || favorite != 1 || location != "Shelf A" || barcode != "9780141036144" {
+		t.Fatalf("local edits lost: notes=%q rating=%v favorite=%d location=%q barcode=%q", notes, rating, favorite, location, barcode)
 	}
 	var playCount int
 	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM plays WHERE user_id=? AND origin='bgg'`, userID).Scan(&playCount); err != nil {

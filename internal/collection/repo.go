@@ -15,6 +15,10 @@ import (
 
 var ErrNotFound = errors.New("game not found on this shelf")
 
+// ErrBarcodeInUse is returned when setting a barcode that another game on the
+// same shelf already has.
+var ErrBarcodeInUse = errors.New("barcode is already in use by another game on this shelf")
+
 type Repo struct{ DB *sql.DB }
 
 func NewRepo(database *sql.DB) *Repo { return &Repo{DB: database} }
@@ -23,7 +27,7 @@ const cardColumns = `g.id,g.bgg_id,g.name,coalesce(g.year_published,0),g.thumbna
 	coalesce(g.min_players,0),coalesce(g.max_players,0),coalesce(g.min_playtime,0),coalesce(g.max_playtime,0),
 	coalesce(g.min_age,0),coalesce(g.weight,0),coalesce(g.bgg_rating,0),coalesce(g.bgg_rank,0),
 	ug.user_rating,ug.owned,ug.wishlist,ug.want_to_play,ug.preordered,ug.for_trade,ug.favorite,
-	ug.bgg_num_plays,ug.added_at,coalesce(ug.acquisition_date,''),g.is_expansion,ug.notes,
+	ug.bgg_num_plays,ug.added_at,coalesce(ug.acquisition_date,''),g.is_expansion,ug.notes,ug.location,ug.barcode,
 	(SELECT COALESCE(SUM(p.quantity),0) FROM plays p WHERE p.game_id=g.id AND p.user_id=ug.user_id) AS local_plays`
 
 const cardFrom = ` FROM games g JOIN user_games ug ON ug.game_id=g.id`
@@ -36,7 +40,7 @@ func scanCard(s scanner) (GameCard, error) {
 		&g.MinPlayers, &g.MaxPlayers, &g.MinPlaytime, &g.MaxPlaytime,
 		&g.MinAge, &g.Weight, &g.BGGRating, &g.BGGRank,
 		&rating, &owned, &wishlist, &want, &preorder, &trade, &favorite,
-		&g.BGGNumPlays, &g.AddedAt, &g.AcquisitionDate, &expansion, &g.Notes, &g.LocalPlays)
+		&g.BGGNumPlays, &g.AddedAt, &g.AcquisitionDate, &expansion, &g.Notes, &g.Location, &g.Barcode, &g.LocalPlays)
 	if err != nil {
 		return g, err
 	}
@@ -78,6 +82,10 @@ func (r *Repo) List(ctx context.Context, userID string, f Filters) ([]GameCard, 
 			clauses = append(clauses, "g.id IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?)")
 			args = append(args, q)
 		}
+	}
+	if barcode := strings.TrimSpace(f.Barcode); barcode != "" {
+		clauses = append(clauses, "ug.barcode = ?")
+		args = append(args, barcode)
 	}
 	if f.Players > 0 {
 		clauses = append(clauses, "g.min_players <= ? AND g.max_players >= ?")
@@ -353,13 +361,12 @@ func (r *Repo) Get(ctx context.Context, userID string, gameID int64) (*GameDetai
 	}
 	d := &GameDetail{GameCard: card}
 	var price sql.NullInt64
-	var location, condition, description, setupNotes string
-	if err := r.DB.QueryRowContext(ctx, `SELECT g.description,ug.location,ug.condition,ug.price_paid,ug.setup_notes FROM games g JOIN user_games ug ON ug.game_id=g.id WHERE g.id=? AND ug.user_id=?`, gameID, userID).
-		Scan(&description, &location, &condition, &price, &setupNotes); err != nil {
+	var condition, description, setupNotes string
+	if err := r.DB.QueryRowContext(ctx, `SELECT g.description,ug.condition,ug.price_paid,ug.setup_notes FROM games g JOIN user_games ug ON ug.game_id=g.id WHERE g.id=? AND ug.user_id=?`, gameID, userID).
+		Scan(&description, &condition, &price, &setupNotes); err != nil {
 		return nil, err
 	}
 	d.Description = description
-	d.Location = location
 	d.Condition = condition
 	d.SetupNotes = setupNotes
 	d.Notes = card.Notes
@@ -686,6 +693,27 @@ func (r *Repo) Apply(ctx context.Context, userID string, gameID int64, p Collect
 		sets = append(sets, "condition=?")
 		args = append(args, strings.TrimSpace(*p.Condition))
 	}
+	if p.Barcode != nil && p.ClearBarcode {
+		return errors.New("cannot set and clear a barcode at once")
+	}
+	if p.Barcode != nil {
+		v := strings.TrimSpace(*p.Barcode)
+		if len([]rune(v)) > 64 {
+			return errors.New("barcode must be 64 characters or fewer")
+		}
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f {
+				return errors.New("barcode contains unsupported control characters")
+			}
+		}
+		// An empty or whitespace-only value clears the barcode, matching the
+		// empty-string convention used for acquisition_date.
+		sets = append(sets, "barcode=?")
+		args = append(args, v)
+	}
+	if p.ClearBarcode {
+		sets = append(sets, "barcode=''")
+	}
 	if len(sets) == 0 {
 		return nil
 	}
@@ -693,6 +721,9 @@ func (r *Repo) Apply(ctx context.Context, userID string, gameID int64, p Collect
 	args = append(args, db.Now(), userID, gameID)
 	res, err := r.DB.ExecContext(ctx, "UPDATE user_games SET "+strings.Join(sets, ",")+" WHERE user_id=? AND game_id=?", args...)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique constraint failed") && strings.Contains(err.Error(), "user_games.barcode") {
+			return ErrBarcodeInUse
+		}
 		return err
 	}
 	n, _ := res.RowsAffected()

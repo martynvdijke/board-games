@@ -71,9 +71,9 @@ List endpoints take `limit` (1–100, default 24) and `offset` (≥0):
 | GET | `/me/export` | read | JSON copy of profile, settings, shelf, plays and token metadata |
 | DELETE | `/me` | token or session+CSRF | Delete the account and all owned data; last admin gets `409` |
 | DELETE | `/players?name=&mode=` | write | Remove (`remove`) or replace (`anonymise`) a player name; scoped to own plays unless admin |
-| GET | `/games` | read | Filters: `q`, `players`, `max_playtime`, `min_weight`, `max_weight`, `category`, `mechanic`, `status`, `sort` |
+| GET | `/games` | read | Filters: `q`, `barcode`, `players`, `max_playtime`, `min_weight`, `max_weight`, `category`, `mechanic`, `status`, `sort` |
 | GET | `/games/{id}` | read | Full game, shelf state, setup notes, recent plays |
-| PATCH | `/games/{id}` | write | Partial shelf update; send `null` to clear rating/price |
+| PATCH | `/games/{id}` | write | Partial shelf update; send `null` to clear rating/price; `clear_barcode` clears the barcode |
 | GET | `/pipeline` | read | Acquisition buckets: wishlist, want to play, preordered, for trade, owned-unplayed; `limit` 1–96 per bucket |
 | GET | `/plays` | read | Filters: `game_id`, `year`, pagination |
 | POST | `/plays` | write | Local play with optional players |
@@ -221,6 +221,35 @@ curl -X PATCH https://shelf.example.com/api/v1/games/17 \
 
 Ratings use half steps from 1 to 10. `"user_rating": null` clears a rating.
 `setup_notes` stores the private per-game setup guide (up to 5000 characters).
+
+`barcode` stores a local shelf barcode for the Android shelf scanner. It is
+trimmed, must be 64 characters or fewer, and is unique per user across the
+shelf; an empty or whitespace-only value clears it, as does
+`"clear_barcode": true`. Sending `barcode` and `clear_barcode` together is
+rejected with `422`. If another game on the same shelf already has that
+barcode, the request fails with `409` and the error code `barcode_in_use`
+without changing any data. Local shelf fields, including `location` and
+`barcode`, survive BoardGameGeek re-syncs.
+
+Every game resource (`/games`, `/games/{id}`, `/pipeline` bucket entries, the
+`PATCH` response) includes `location` and `barcode` as strings, empty when
+unset. `GET /games?barcode=...` matches the trimmed value exactly.
+
+```sh
+curl -X PATCH https://shelf.example.com/api/v1/games/17 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"location": "Living room", "barcode": "9780141036144"}'
+```
+
+```json
+{
+  "error": {
+    "code": "barcode_in_use",
+    "message": "That barcode is already assigned to another game on your shelf."
+  }
+}
+```
 
 ### Acquisition pipeline
 

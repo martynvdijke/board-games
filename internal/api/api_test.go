@@ -769,3 +769,88 @@ func TestCreatePlayIsIdempotentWithClientPlayID(t *testing.T) {
 		t.Fatalf("expected one play after retry, got %d", count)
 	}
 }
+
+func TestBarcodeFilterLocalFieldsAndConflict(t *testing.T) {
+	f := setupAPI(t)
+	first := f.gameID
+	second := f.addOwnedGame(t, f.user.ID, 14, "Root")
+
+	// Set location and barcode on the first game; trimmed value is persisted.
+	rr := f.request(t, http.MethodPatch, "/v1/games/"+itoa(first), f.write,
+		map[string]any{"location": "Shelf A", "barcode": " 9780141036144 "})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("patch barcode: %d %s", rr.Code, rr.Body)
+	}
+	patched := decode(t, rr)["data"].(map[string]any)
+	if patched["location"] != "Shelf A" || patched["barcode"] != "9780141036144" {
+		t.Fatalf("patch response local fields = %v / %v", patched["location"], patched["barcode"])
+	}
+
+	// Get includes the fields both on the game resource and at the top level.
+	rr = f.request(t, http.MethodGet, "/v1/games/"+itoa(first), f.read, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("get game: %d %s", rr.Code, rr.Body)
+	}
+	data := decode(t, rr)["data"].(map[string]any)
+	game := data["game"].(map[string]any)
+	if game["location"] != "Shelf A" || game["barcode"] != "9780141036144" {
+		t.Fatalf("get game fields = %v / %v", game["location"], game["barcode"])
+	}
+	if data["location"] != "Shelf A" || data["barcode"] != "9780141036144" {
+		t.Fatalf("get detail fields = %v / %v", data["location"], data["barcode"])
+	}
+
+	// List filters by exact trimmed barcode and includes local fields.
+	rr = f.request(t, http.MethodGet, "/v1/games?barcode=%209780141036144%20", f.read, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list by barcode: %d %s", rr.Code, rr.Body)
+	}
+	body := decode(t, rr)
+	list := body["data"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("barcode filter returned %d games: %s", len(list), rr.Body)
+	}
+	listed := list[0].(map[string]any)
+	if listed["id"].(float64) != float64(first) || listed["location"] != "Shelf A" || listed["barcode"] != "9780141036144" {
+		t.Fatalf("listed game = %v", listed)
+	}
+
+	// A second game cannot reuse the barcode; its row stays untouched.
+	rr = f.request(t, http.MethodPatch, "/v1/games/"+itoa(second), f.write, map[string]any{"barcode": "9780141036144", "location": "Shelf B"})
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("duplicate barcode = %d %s, want 409", rr.Code, rr.Body)
+	}
+	env := decode(t, rr)["error"].(map[string]any)
+	if env["code"] != "barcode_in_use" || env["message"] == "" {
+		t.Fatalf("duplicate error envelope = %v", env)
+	}
+	var location, barcode string
+	if err := f.db.QueryRow(`SELECT location,barcode FROM user_games WHERE user_id=? AND game_id=?`, f.user.ID, second).Scan(&location, &barcode); err != nil {
+		t.Fatal(err)
+	}
+	if location != "" || barcode != "" {
+		t.Fatalf("conflicting patch changed data: location=%q barcode=%q", location, barcode)
+	}
+
+	// Clearing works via clear_barcode and via blank barcode.
+	rr = f.request(t, http.MethodPatch, "/v1/games/"+itoa(first), f.write, map[string]any{"clear_barcode": true})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("clear barcode: %d %s", rr.Code, rr.Body)
+	}
+	if got := decode(t, rr)["data"].(map[string]any)["barcode"]; got != "" {
+		t.Fatalf("clear_barcode left %v", got)
+	}
+	rr = f.request(t, http.MethodPatch, "/v1/games/"+itoa(second), f.write, map[string]any{"barcode": "  "})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("blank barcode: %d %s", rr.Code, rr.Body)
+	}
+
+	// Validation: too long, set+clear together.
+	tooLong := strings.Repeat("9", 65)
+	if rr := f.request(t, http.MethodPatch, "/v1/games/"+itoa(first), f.write, map[string]any{"barcode": tooLong}); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("long barcode = %d %s, want 422", rr.Code, rr.Body)
+	}
+	if rr := f.request(t, http.MethodPatch, "/v1/games/"+itoa(first), f.write, map[string]any{"barcode": "123", "clear_barcode": true}); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("set+clear barcode = %d %s, want 422", rr.Code, rr.Body)
+	}
+}

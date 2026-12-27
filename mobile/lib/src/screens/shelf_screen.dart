@@ -13,6 +13,7 @@ import '../widgets/game_card.dart';
 import '../widgets/game_picker.dart';
 import 'game_detail_screen.dart';
 import 'play_form_screen.dart';
+import 'scanner_screen.dart';
 
 class ShelfScreen extends ConsumerStatefulWidget {
   const ShelfScreen({super.key});
@@ -55,6 +56,15 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
       context,
     ).push<bool>(MaterialPageRoute(builder: (_) => PlayFormScreen(game: game)));
     if (saved == true && mounted) showShelfSnack(context, 'Play logged.');
+  }
+
+  Future<void> _openScanner() async {
+    await Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => const ScannerScreen()));
+    if (!mounted) return;
+    ref.invalidate(gamesProvider);
+    ref.invalidate(ownedGamesProvider);
+    ref.invalidate(statsProvider(DateTime.now().year));
   }
 
   Future<void> _pickForTonight(List<Game> items) async {
@@ -151,6 +161,7 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                   stats: stats,
                   initials: profile?.initials ?? 'S',
                   name: profile?.name ?? 'Reader',
+                  onScan: _openScanner,
                   onLogPlay: _logPlay,
                 ),
               ),
@@ -215,7 +226,8 @@ class _ShelfScreenState extends ConsumerState<ShelfScreen> {
                                   '${_filters.players} ${_filters.players == 1 ? 'player' : 'players'}',
                                 ),
                                 onDeleted: () => setState(
-                                  () => _filters = _filters.copyWith(players: 0),
+                                  () =>
+                                      _filters = _filters.copyWith(players: 0),
                                 ),
                                 deleteButtonTooltipMessage:
                                     'Remove players filter',
@@ -494,12 +506,14 @@ class _Header extends StatelessWidget {
     required this.stats,
     required this.initials,
     required this.name,
+    required this.onScan,
     required this.onLogPlay,
   });
 
   final Stats? stats;
   final String initials;
   final String name;
+  final VoidCallback onScan;
   final VoidCallback onLogPlay;
 
   @override
@@ -517,16 +531,28 @@ class _Header extends StatelessWidget {
             children: [
               const ShelfLogo(size: 36),
               const SizedBox(width: 10),
-              Text(
-                'The Shelf',
-                style: TextStyle(
-                  fontFamily: 'Newsreader',
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    'The Shelf',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Newsreader',
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+                  ),
                 ),
               ),
-              const Spacer(),
+              IconButton.filledTonal(
+                onPressed: onScan,
+                tooltip: 'Scan a game or shelf label',
+                icon: const Icon(Icons.qr_code_scanner, size: 20),
+              ),
+              const SizedBox(width: 6),
               IconButton.filledTonal(
                 onPressed: onLogPlay,
                 tooltip: 'Log a play',

@@ -3,8 +3,10 @@ package collection
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"boardgames/internal/db"
@@ -448,5 +450,146 @@ func TestMedianCostPerPlayUndefinedWithoutEligibleGames(t *testing.T) {
 	}
 	if stats.MedianCostPerPlayPence != nil {
 		t.Fatalf("median = %v, want nil", *stats.MedianCostPerPlayPence)
+	}
+}
+
+func TestBarcodeFilterAndCardFields(t *testing.T) {
+	f := setupRepo(t)
+	ctx := context.Background()
+
+	scanned := f.addGame(t, 1701, "Scanned")
+	f.addShelf(t, f.userID, scanned, shelfRow{Owned: true})
+	other := f.addGame(t, 1702, "Other")
+	f.addShelf(t, f.userID, other, shelfRow{Owned: true})
+
+	location := "Shelf A"
+	barcode := " 9780141036144 "
+	if err := f.repo.Apply(ctx, f.userID, scanned, CollectionPatch{Location: &location, Barcode: &barcode}); err != nil {
+		t.Fatal(err)
+	}
+
+	cards, total, err := f.repo.List(ctx, f.userID, Filters{Barcode: " 9780141036144 ", PerPage: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(cards) != 1 || cards[0].ID != scanned {
+		t.Fatalf("barcode filter returned %d/%d: %#v", total, len(cards), cards)
+	}
+	if cards[0].Location != "Shelf A" || cards[0].Barcode != "9780141036144" {
+		t.Fatalf("card local fields = %q/%q", cards[0].Location, cards[0].Barcode)
+	}
+
+	detail, err := f.repo.Get(ctx, f.userID, scanned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Location != "Shelf A" || detail.Barcode != "9780141036144" {
+		t.Fatalf("detail local fields = %q/%q", detail.Location, detail.Barcode)
+	}
+
+	all, _, err := f.repo.List(ctx, f.userID, Filters{PerPage: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range all {
+		if c.ID == scanned {
+			continue
+		}
+		if c.Barcode != "" {
+			t.Fatalf("unexpected barcode on unscanned game: %q", c.Barcode)
+		}
+	}
+
+	// Another user's shelf is not matched.
+	otherUser := addUser(t, f.db, "other@example.com")
+	otherGame := f.addGame(t, 1703, "Other user's scanned")
+	f.addShelf(t, otherUser, otherGame, shelfRow{Owned: true})
+	if err := f.repo.Apply(ctx, otherUser, otherGame, CollectionPatch{Barcode: &barcode}); err != nil {
+		t.Fatal(err)
+	}
+	cards, total, err = f.repo.List(ctx, f.userID, Filters{Barcode: "9780141036144", PerPage: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(cards) != 1 || cards[0].ID != scanned {
+		t.Fatalf("cross-user barcode leak: total=%d ids=%v", total, cards)
+	}
+}
+
+func TestApplyBarcodeSetClearAndConflict(t *testing.T) {
+	f := setupRepo(t)
+	ctx := context.Background()
+
+	first := f.addGame(t, 1801, "First")
+	f.addShelf(t, f.userID, first, shelfRow{Owned: true})
+	second := f.addGame(t, 1802, "Second")
+	f.addShelf(t, f.userID, second, shelfRow{Owned: true})
+
+	initial := "1111111111111"
+	if err := f.repo.Apply(ctx, f.userID, first, CollectionPatch{Barcode: &initial}); err != nil {
+		t.Fatal(err)
+	}
+	secondCode := "2222222222222"
+	if err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &secondCode}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Duplicate barcode is rejected and leaves the target unchanged.
+	duplicate := initial
+	err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &duplicate})
+	if !errors.Is(err, ErrBarcodeInUse) {
+		t.Fatalf("duplicate barcode err = %v, want ErrBarcodeInUse", err)
+	}
+	detail, err := f.repo.Get(ctx, f.userID, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Barcode != secondCode {
+		t.Fatalf("failed patch changed barcode to %q", detail.Barcode)
+	}
+
+	// Set and clear together is rejected.
+	both := "3333333333333"
+	if err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &both, ClearBarcode: true}); err == nil || !strings.Contains(err.Error(), "cannot set and clear") {
+		t.Fatalf("set+clear err = %v", err)
+	}
+
+	// Overlong values and control characters are rejected.
+	long := strings.Repeat("9", 65)
+	if err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &long}); err == nil || !strings.Contains(err.Error(), "64 characters") {
+		t.Fatalf("long barcode err = %v", err)
+	}
+	control := "123\n456"
+	if err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &control}); err == nil {
+		t.Fatal("expected control-character barcode to be rejected")
+	}
+
+	// Whitespace-only clears; explicit clear_barcode clears too.
+	blank := "   "
+	if err := f.repo.Apply(ctx, f.userID, second, CollectionPatch{Barcode: &blank}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = f.repo.Get(ctx, f.userID, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Barcode != "" {
+		t.Fatalf("blank barcode did not clear: %q", detail.Barcode)
+	}
+
+	if err := f.repo.Apply(ctx, f.userID, first, CollectionPatch{ClearBarcode: true}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = f.repo.Get(ctx, f.userID, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Barcode != "" {
+		t.Fatalf("clear_barcode left %q", detail.Barcode)
+	}
+
+	// Once cleared, setting the same code again is allowed.
+	if err := f.repo.Apply(ctx, f.userID, first, CollectionPatch{Barcode: &secondCode}); err != nil {
+		t.Fatal(err)
 	}
 }

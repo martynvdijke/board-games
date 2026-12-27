@@ -248,8 +248,11 @@ the user approves it (or enters it manually) at `/auth/device` in a signed-in
 browser, and the app keeps a 90-day sliding session, with a personal API token
 as a fallback (create one under **Settings → API tokens**). It offers the shelf, game details, play
 logging, statistics, shelf edits, sync progress, removable filter chips, a
-"Pick for tonight" shuffle, "Log again" for repeat sessions, one-tap favourites
-and BoardGameGeek links, and the same warm visual language.
+"Pick for tonight" shuffle, "Log again" for repeat sessions, one-tap favourites,
+BoardGameGeek links, and the same warm visual language. It also includes a
+camera shelf scanner for looking up games by box barcode, QR label, or cover
+title, linking unknown barcodes, shelving games by location, and printing QR
+label sheets.
 
 Download `the-shelf-<version>-android.apk` from a GitHub release, or build it:
 
@@ -260,7 +263,8 @@ flutter build apk --release
 adb install build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Release builds need Java 17. Without a `mobile/android/key.properties` the APK
+Release builds need Java 17. The app supports Android 7.0 (API 24) and newer.
+Without a `mobile/android/key.properties` the APK
 is debug-signed, which is fine for sideloading but not for store distribution.
 The app supports optional OpenTelemetry (OTLP/HTTP) and Umami export via
 compile-time dart-defines. See [docs/mobile.md](docs/mobile.md) for signing,

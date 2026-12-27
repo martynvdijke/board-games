@@ -219,6 +219,8 @@ type gameJSON struct {
 	AddedAt     string   `json:"added_at,omitempty"`
 	IsExpansion bool     `json:"is_expansion"`
 	Notes       string   `json:"notes,omitempty"`
+	Location    string   `json:"location"`
+	Barcode     string   `json:"barcode"`
 
 	AcquisitionDate   *string  `json:"acquisition_date"`
 	PricePaidCents    *int     `json:"price_paid_cents"`
@@ -238,6 +240,7 @@ func (h *Handler) gameJSON(g collection.GameCard) gameJSON {
 		UserRating: g.UserRating, Owned: g.Owned, Wishlist: g.Wishlist, WantToPlay: g.WantToPlay, Preordered: g.Preordered,
 		ForTrade: g.ForTrade, Favorite: g.Favorite, BGGNumPlays: g.BGGNumPlays, LocalPlays: g.LocalPlays,
 		TotalPlays: g.TotalPlays, AddedAt: g.AddedAt, IsExpansion: g.IsExpansion, Notes: g.Notes,
+		Location: g.Location, Barcode: g.Barcode,
 		AcquisitionDate: acquisitionDate, PricePaidCents: g.PricePaid,
 		PricePerPlayCents: round2Ptr(g.CostPerPlayPence), PricePerHourCents: round2Ptr(g.CostPerHourPence)}
 }
@@ -253,7 +256,7 @@ func (h *Handler) listGames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := collection.Filters{
-		Query: strings.TrimSpace(q.Get("q")), Players: intParam(q.Get("players"), 0),
+		Query: strings.TrimSpace(q.Get("q")), Barcode: strings.TrimSpace(q.Get("barcode")), Players: intParam(q.Get("players"), 0),
 		MaxPlaytime: intParam(q.Get("max_playtime"), 0), MinWeight: floatParam(q.Get("min_weight")),
 		MaxWeight: floatParam(q.Get("max_weight")), Category: q.Get("category"), Mechanic: q.Get("mechanic"),
 		Status: q.Get("status"), Sort: q.Get("sort"), Page: 1, PerPage: limit, Offset: offset,
@@ -295,6 +298,7 @@ func (h *Handler) getGame(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
 		"game": payload, "description": game.Description, "categories": game.Categories, "mechanics": game.Mechanics,
 		"designers": game.Designers, "publishers": game.Publishers, "location": game.Location,
+		"barcode":   game.Barcode,
 		"condition": game.Condition, "price_paid_cents": game.PricePaid, "setup_notes": game.SetupNotes,
 	}})
 }
@@ -353,6 +357,8 @@ type collectionPatch struct {
 	ClearPrice      bool     `json:"clear_price"`
 	Location        *string  `json:"location"`
 	Condition       *string  `json:"condition"`
+	Barcode         *string  `json:"barcode"`
+	ClearBarcode    bool     `json:"clear_barcode"`
 }
 
 func (h *Handler) patchGame(w http.ResponseWriter, r *http.Request) {
@@ -371,10 +377,15 @@ func (h *Handler) patchGame(w http.ResponseWriter, r *http.Request) {
 	patch := collection.CollectionPatch{Owned: body.Owned, Wishlist: body.Wishlist, WantToPlay: body.WantToPlay,
 		Preordered: body.Preordered, ForTrade: body.ForTrade, Favorite: body.Favorite, UserRating: body.UserRating,
 		ClearRating: body.ClearRating, Notes: body.Notes, SetupNotes: body.SetupNotes, AcquisitionDate: body.AcquisitionDate,
-		PricePaid: body.PricePaidCents, ClearPrice: body.ClearPrice, Location: body.Location, Condition: body.Condition}
+		PricePaid: body.PricePaidCents, ClearPrice: body.ClearPrice, Location: body.Location, Condition: body.Condition,
+		Barcode: body.Barcode, ClearBarcode: body.ClearBarcode}
 	if err := h.Games.Apply(ctx, user.ID, id, patch); err != nil {
 		if errors.Is(err, collection.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "Game not found.", nil)
+			return
+		}
+		if errors.Is(err, collection.ErrBarcodeInUse) {
+			writeError(w, http.StatusConflict, "barcode_in_use", "That barcode is already assigned to another game on your shelf.", nil)
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "invalid_request", err.Error(), nil)

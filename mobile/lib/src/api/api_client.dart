@@ -243,6 +243,7 @@ class ApiClient {
     double maxWeight = 0,
     String category = '',
     String mechanic = '',
+    String barcode = '',
   }) async {
     final params = <String, String>{
       'limit': '$limit',
@@ -256,6 +257,7 @@ class ApiClient {
       if (maxWeight > 0) 'max_weight': maxWeight.toStringAsFixed(1),
       if (category.trim().isNotEmpty) 'category': category.trim(),
       if (mechanic.trim().isNotEmpty) 'mechanic': mechanic.trim(),
+      if (barcode.trim().isNotEmpty) 'barcode': barcode.trim(),
     };
     final data = await _send('GET', '/games', query: params, route: '/games');
     final pagination = asMap(data['pagination']);
@@ -271,6 +273,8 @@ class ApiClient {
     return GameDetail.fromJson(asMap(data['data']));
   }
 
+  /// Patches shelf fields for a game. The backend accepts the same keys as the
+  /// REST API, including `barcode` (set) and `clear_barcode` (boolean).
   Future<GameDetail> patchGame(int id, Map<String, Object?> patch) async {
     final data = await _send(
       'PATCH',

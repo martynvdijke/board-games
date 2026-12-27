@@ -15,6 +15,8 @@ import '../telemetry/telemetry.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/app_version_label.dart';
 import '../widgets/common.dart';
+import 'qr_labels_screen.dart';
+import 'scanner_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -113,6 +115,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Could not open $url')));
     }
+  }
+
+  void _openScanner() {
+    Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => const ScannerScreen()));
+  }
+
+  void _openQrLabels() {
+    Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => const QrLabelsScreen()));
   }
 
   Future<void> _deleteAccount() async {
@@ -294,6 +306,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onSelectionChanged: (value) => ref
                         .read(themeControllerProvider.notifier)
                         .set(value.first),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            const SectionHeader(title: 'Shelf tools'),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Look up a box by barcode or label, shelve a game in place, '
+                    'or print QR labels for your boxes and shelves.',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _openScanner,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Open scanner'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _openQrLabels,
+                    icon: const Icon(Icons.qr_code_2),
+                    label: const Text('Print QR labels'),
                   ),
                 ],
               ),

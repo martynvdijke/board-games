@@ -224,6 +224,8 @@ class Game {
     required this.addedAt,
     required this.isExpansion,
     required this.notes,
+    this.location = '',
+    this.barcode = '',
   });
 
   final int id;
@@ -253,6 +255,12 @@ class Game {
   final String addedAt;
   final bool isExpansion;
   final String notes;
+
+  /// Physical shelf location, e.g. "Living Room". Empty when unset.
+  final String location;
+
+  /// Normalised barcode (GTIN/UPC/EAN) for the box, empty when unset.
+  final String barcode;
 
   String get playerLabel => playersLabel;
 
@@ -327,6 +335,8 @@ class Game {
       addedAt: stringOf(map, 'added_at'),
       isExpansion: boolOf(map, 'is_expansion'),
       notes: stringOf(map, 'notes'),
+      location: stringOf(map, 'location'),
+      barcode: stringOf(map, 'barcode'),
     );
   }
 }
@@ -342,6 +352,7 @@ class GameDetail {
     required this.location,
     required this.condition,
     required this.pricePaidCents,
+    this.barcode = '',
   });
 
   final Game game;
@@ -353,6 +364,9 @@ class GameDetail {
   final String location;
   final String condition;
   final int? pricePaidCents;
+
+  /// Normalised barcode (GTIN/UPC/EAN) for the box, empty when unset.
+  final String barcode;
 
   factory GameDetail.fromJson(Map<String, dynamic> json) {
     final map = lowerKeys(json);
@@ -370,6 +384,7 @@ class GameDetail {
       pricePaidCents: map['price_paid_cents'] is num
           ? intOf(map, 'price_paid_cents')
           : null,
+      barcode: stringOf(map, 'barcode'),
     );
   }
 }

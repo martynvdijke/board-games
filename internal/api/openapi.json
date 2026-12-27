@@ -199,6 +199,14 @@
             }
           },
           {
+            "name": "barcode",
+            "in": "query",
+            "description": "Exact match on the local shelf barcode.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "schema": {
@@ -357,9 +365,19 @@
           },
           "422": {
             "$ref": "#/components/responses/Validation"
+          },
+          "409": {
+            "description": "The barcode is already assigned to another game on the same shelf",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
-        "description": "Partial update. Send booleans, strings, or user_rating (1-10 in half steps). Use clear_rating or clear_price to remove values.",
+        "description": "Partial update. Send booleans, strings, or user_rating (1-10 in half steps). Use clear_rating, clear_price or clear_barcode to remove values. Barcodes are trimmed, limited to 64 characters, and unique per user (409 barcode_in_use on a duplicate).",
         "parameters": [
           {
             "$ref": "#/components/parameters/GameID"
@@ -1519,6 +1537,12 @@
           "notes": {
             "type": "string"
           },
+          "location": {
+            "type": "string"
+          },
+          "barcode": {
+            "type": "string"
+          },
           "acquisition_date": {
             "type": [
               "string",
@@ -1619,6 +1643,9 @@
           "location": {
             "type": "string"
           },
+          "barcode": {
+            "type": "string"
+          },
           "condition": {
             "type": "string"
           },
@@ -1686,6 +1713,14 @@
           },
           "condition": {
             "type": "string"
+          },
+          "barcode": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Local shelf barcode; trimmed, empty or whitespace clears it."
+          },
+          "clear_barcode": {
+            "type": "boolean"
           }
         }
       },

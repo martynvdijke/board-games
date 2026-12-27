@@ -16,8 +16,8 @@ flutter build apk --release
 adb install build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Release builds require Java 17. On a machine where `java` points at an older
-JDK:
+Release builds require Java 17. The app requires Android 7.0 (API 24) or newer.
+On a machine where `java` points at an older JDK:
 
 ```sh
 JAVA_HOME=/usr/lib/jvm/java-17-openjdk PATH=/usr/lib/jvm/java-17-openjdk/bin:$PATH \
@@ -87,6 +87,11 @@ also want to end it server-side.
   and shelf of shame
 - Theme: system, light, or dark
 - Trigger a BGG sync and watch its progress
+- Camera scanner: look up games by box barcode, app QR label, or box-cover
+title OCR; see whether a game is in the collection and where it is stored,
+link unknown barcodes to existing games, and shelve games by scanning or
+choosing a location (camera permission is requested only when the scanner opens)
+- Printable/shareable QR label sheets for selected games and closet locations
 - Push notifications through Firebase Cloud Messaging, configured at runtime
   from the server, enabled once on first sign-in, and switchable per device in
   Settings (turning them off is remembered as an opt-out). See
@@ -150,13 +155,16 @@ flutter test
 flutter run
 ```
 
-The app uses Riverpod 3, `package:http`, `flutter_secure_storage`, and
-`shared_preferences`. Source lives under `mobile/lib/src`:
+The app uses Riverpod 3, `package:http`, `flutter_secure_storage`,
+`shared_preferences`, `mobile_scanner`, `image_picker`,
+`google_mlkit_text_recognition`, `pdf`, and `printing`. Source lives under
+`mobile/lib/src`:
 
 ```text
 api/          HTTP client and tolerant DTOs
 auth/         secure storage and auth controller
-screens/      onboarding, shelf, game, plays, form, stats, settings
+screens/      onboarding, shelf, game, plays, form, stats, settings, scanner, labels
+scanner/      QR payloads, barcode normalisation, OCR title matching, label PDFs
 telemetry/    OTLP/HTTP and Umami exporters
 theme/        warm editorial tokens and Material 3 theme
 widgets/      shared cards, covers, pickers, play rows

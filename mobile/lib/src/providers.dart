@@ -40,7 +40,36 @@ final gamesProvider = FutureProvider.autoDispose.family<GamesPage, GameQuery>((
         maxWeight: query.maxWeight,
         category: query.category,
         mechanic: query.mechanic,
+        barcode: query.barcode,
       );
+});
+
+/// Loads every owned game on the shelf, page by page, for scanner lookups,
+/// cover-title matching and QR label selection.
+final ownedGamesProvider = FutureProvider.autoDispose<List<Game>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  const pageSize = 100;
+  final games = <Game>[];
+  final seen = <int>{};
+  var offset = 0;
+  for (var pageIndex = 0; pageIndex < 200; pageIndex++) {
+    final page = await client.games(
+      status: 'owned',
+      sort: 'name',
+      limit: pageSize,
+      offset: offset,
+    );
+    var added = 0;
+    for (final game in page.items) {
+      if (seen.add(game.id)) {
+        games.add(game);
+        added++;
+      }
+    }
+    if (!page.hasMore || page.items.isEmpty || added == 0) break;
+    offset += page.items.length;
+  }
+  return games;
 });
 
 final gameProvider = FutureProvider.autoDispose.family<GameDetail, int>((
@@ -81,6 +110,7 @@ class GameQuery {
     this.maxWeight = 0,
     this.category = '',
     this.mechanic = '',
+    this.barcode = '',
   });
 
   final String search;
@@ -92,6 +122,7 @@ class GameQuery {
   final double maxWeight;
   final String category;
   final String mechanic;
+  final String barcode;
 
   int get filterCount => [
     players > 0,
@@ -103,7 +134,10 @@ class GameQuery {
   ].where((active) => active).length;
 
   bool get hasFilters =>
-      search.trim().isNotEmpty || status.isNotEmpty || filterCount > 0;
+      search.trim().isNotEmpty ||
+      status.isNotEmpty ||
+      barcode.trim().isNotEmpty ||
+      filterCount > 0;
 
   @override
   bool operator ==(Object other) =>
@@ -116,7 +150,8 @@ class GameQuery {
       other.minWeight == minWeight &&
       other.maxWeight == maxWeight &&
       other.category == category &&
-      other.mechanic == mechanic;
+      other.mechanic == mechanic &&
+      other.barcode == barcode;
 
   @override
   int get hashCode => Object.hash(
@@ -129,6 +164,7 @@ class GameQuery {
     maxWeight,
     category,
     mechanic,
+    barcode,
   );
 }
 
