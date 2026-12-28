@@ -6,6 +6,11 @@
     <!-- The shelf scanner uses the camera for QR codes and cover OCR.
          Camera access is optional so the app still installs on camera-less devices. -->
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Saving a captured cover photo to the gallery needs legacy storage on
+         Android 10 and below; newer versions use scoped storage. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application
         android:label="The Shelf"

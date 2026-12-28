@@ -25,6 +25,7 @@ dependencies:
   google_mlkit_text_recognition: 1.0.3
   pdf: 3.14.0
   printing: 6.0.0
+  gal: ^3.0.2
 
 dev_dependencies:
   flutter_test:
