@@ -1,3 +1,10 @@
+# [1.25.0](https://github.com/martynvdijke/board-games/compare/v1.24.0...v1.25.0) (2026-12-28)
+
+
+### Features
+
+* **mobile:** save camera cover photos to device gallery ([#56](https://github.com/martynvdijke/board-games/issues/56)) ([b63833a](https://github.com/martynvdijke/board-games/commit/b63833a7af8dab075cb7b467b649c16a783072a7))
+
 # [1.24.0](https://github.com/martynvdijke/board-games/compare/v1.23.1...v1.24.0) (2026-12-28)
 
 
