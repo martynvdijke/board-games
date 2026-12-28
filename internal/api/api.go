@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"boardgames/internal/account"
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/collection"
 	"boardgames/internal/config"
@@ -93,8 +94,8 @@ func (h *Handler) Routes() http.Handler {
 	// yet, so both the start and poll endpoints are public and rate limited.
 	// Those handlers apply their own tighter per-IP limits instead of the generic
 	// /v1 rate limit.
-	mux.HandleFunc("POST /v1/auth/device/start", h.deviceStart)
-	mux.HandleFunc("POST /v1/auth/device/token", h.deviceToken)
+	mux.Handle("POST /v1/auth/device/start", h.auditFallback(http.HandlerFunc(h.deviceStart)))
+	mux.Handle("POST /v1/auth/device/token", h.auditFallback(http.HandlerFunc(h.deviceToken)))
 	// Public telemetry discovery so the companion app can resolve its OTLP
 	// exporter at runtime instead of at build time. Exposure is limited to an
 	// endpoint URL and feature flags; the endpoint itself must be reachable
@@ -136,11 +137,14 @@ func (h *Handler) Routes() http.Handler {
 	v1.Handle("POST /push/test", auth.RequireScope("write", http.HandlerFunc(h.handlePushTest)))
 	v1.HandleFunc("/", h.notFound)
 
-	protected := h.Auth.AuthenticateBearer(h.rateLimit(v1))
+	// The audit fallback sits inside bearer authentication so every generic row
+	// carries the token owner's actor snapshot, and outside the handler mux so
+	// a rejection (401/403/429) is still recorded when nothing richer was.
+	protected := h.Auth.AuthenticateBearer(h.auditFallback(h.rateLimit(v1)))
 	mux.Handle("/v1/", http.StripPrefix("/v1", protected))
 	// Account deletion accepts either a personal token or a browser session.
 	// The more specific pattern wins over the /v1/ subtree.
-	mux.Handle("DELETE /v1/me", h.rateLimit(http.HandlerFunc(h.deleteMe)))
+	mux.Handle("DELETE /v1/me", h.auditFallback(h.rateLimit(http.HandlerFunc(h.deleteMe))))
 	mux.HandleFunc("/", h.notFound)
 	return h.securityHeaders(mux)
 }
@@ -380,6 +384,13 @@ func (h *Handler) patchGame(w http.ResponseWriter, r *http.Request) {
 		PricePaid: body.PricePaidCents, ClearPrice: body.ClearPrice, Location: body.Location, Condition: body.Condition,
 		Barcode: body.Barcode, ClearBarcode: body.ClearBarcode}
 	if err := h.Games.Apply(ctx, user.ID, id, patch); err != nil {
+		outcome := audit.StatusFailure
+		if errors.Is(err, collection.ErrNotFound) {
+			outcome = audit.StatusDenied
+		}
+		h.recordAudit(r, audit.Event{Action: "collection.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+			Status: outcome, Summary: "tried to patch game #" + strconv.FormatInt(id, 10),
+			Metadata: map[string]any{"game_id": id, "fields": patchedGameFields(body), "reason": "patch rejected"}})
 		if errors.Is(err, collection.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "Game not found.", nil)
 			return
@@ -393,9 +404,15 @@ func (h *Handler) patchGame(w http.ResponseWriter, r *http.Request) {
 	}
 	game, err := h.Games.Get(ctx, user.ID, id)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "collection.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+			Status: audit.StatusFailure, Summary: "patched game #" + strconv.FormatInt(id, 10) + " but reload failed",
+			Metadata: map[string]any{"game_id": id, "reason": "reload failed"}})
 		serverError(w, "reload game", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "collection.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+		Summary:  "patched game #" + strconv.FormatInt(id, 10) + " (" + game.Name + ")",
+		Metadata: map[string]any{"game_id": id, "game_name": game.Name, "fields": patchedGameFields(body)}})
 	writeJSON(w, http.StatusOK, map[string]any{"data": h.gameJSON(game.GameCard)})
 }
 
@@ -488,9 +505,16 @@ func (h *Handler) createPlay(w http.ResponseWriter, r *http.Request) {
 	settings, _ := h.Auth.Settings(ctx, user.ID)
 	play, err := h.Plays.Create(ctx, user.ID, in, settings.Timezone)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "play.create", EntityType: "play", Status: audit.StatusFailure,
+			Summary:  "tried to create a play through the API",
+			Metadata: map[string]any{"game_id": in.GameID, "reason": "validation failed"}})
 		validationError(w, err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.create", EntityType: "play", EntityID: play.ID,
+		Summary: "created play " + play.ID + " of " + play.GameName,
+		Metadata: map[string]any{"play_id": play.ID, "game_id": play.GameID, "game_name": play.GameName,
+			"played_at": play.PlayedAt, "quantity": play.Quantity, "players": len(play.Players)}})
 	w.Header().Set("Location", fmt.Sprintf("/api/v1/plays/%s", play.ID))
 	writeJSON(w, http.StatusCreated, map[string]any{"data": h.playJSON(*play)})
 }
@@ -535,6 +559,8 @@ func (h *Handler) patchPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if current.Origin != "local" {
+		h.recordAudit(r, audit.Event{Action: "play.update", EntityType: "play", EntityID: current.ID, Status: audit.StatusDenied,
+			Summary: "tried to edit imported BGG play " + current.ID, Metadata: map[string]any{"play_id": current.ID, "reason": "imported play is read-only"}})
 		writeError(w, http.StatusForbidden, "read_only", "Plays imported from BoardGameGeek cannot be edited here.", nil)
 		return
 	}
@@ -568,9 +594,14 @@ func (h *Handler) patchPlay(w http.ResponseWriter, r *http.Request) {
 	settings, _ := h.Auth.Settings(ctx, user.ID)
 	updated, err := h.Plays.Update(ctx, user.ID, current.ID, in, settings.Timezone)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "play.update", EntityType: "play", EntityID: current.ID, Status: audit.StatusFailure,
+			Summary: "tried to update play " + current.ID, Metadata: map[string]any{"play_id": current.ID, "reason": "validation failed"}})
 		validationError(w, err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.update", EntityType: "play", EntityID: current.ID,
+		Summary:  "updated play " + current.ID + " of " + updated.GameName,
+		Metadata: map[string]any{"play_id": current.ID, "game_id": updated.GameID, "played_at": updated.PlayedAt}})
 	writeJSON(w, http.StatusOK, map[string]any{"data": h.playJSON(*updated)})
 }
 
@@ -578,14 +609,21 @@ func (h *Handler) deletePlay(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
-	if err := h.Plays.Delete(ctx, user.ID, r.PathValue("id")); err != nil {
+	playID := r.PathValue("id")
+	if err := h.Plays.Delete(ctx, user.ID, playID); err != nil {
 		if errors.Is(err, plays.ErrNotFound) {
+			h.recordAudit(r, audit.Event{Action: "play.delete", EntityType: "play", EntityID: playID, Status: audit.StatusDenied,
+				Summary: "tried to delete play " + playID, Metadata: map[string]any{"play_id": playID, "reason": "not found or imported from BGG"}})
 			writeError(w, http.StatusNotFound, "not_found", "Play not found or imported from BoardGameGeek.", nil)
 			return
 		}
+		h.recordAudit(r, audit.Event{Action: "play.delete", EntityType: "play", EntityID: playID, Status: audit.StatusFailure,
+			Summary: "tried to delete play " + playID, Metadata: map[string]any{"play_id": playID, "reason": "delete failed"}})
 		serverError(w, "delete play", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.delete", EntityType: "play", EntityID: playID,
+		Summary: "deleted play " + playID, Metadata: map[string]any{"play_id": playID}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -712,9 +750,16 @@ func (h *Handler) createLoan(w http.ResponseWriter, r *http.Request) {
 	loan, err := h.Loans.Lend(ctx, user.ID, loans.NewLoan{GameID: body.GameID, Borrower: body.Borrower,
 		Contact: body.Contact, LentAt: body.LentAt, DueAt: body.DueAt, Notes: body.Notes})
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "loan.create", EntityType: "game", EntityID: strconv.FormatInt(body.GameID, 10),
+			Status: audit.StatusFailure, Summary: "tried to lend game #" + strconv.FormatInt(body.GameID, 10) + " through the API",
+			Metadata: map[string]any{"game_id": body.GameID, "reason": "lend rejected"}})
 		h.loanError(ctx, w, user.ID, err, body.GameID)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "loan.create", EntityType: "loan", EntityID: strconv.FormatInt(loan.ID, 10),
+		Summary: "lent " + loan.GameName + " to " + loan.Borrower + " through the API",
+		Metadata: map[string]any{"loan_id": loan.ID, "game_id": loan.GameID, "game_name": loan.GameName,
+			"borrower": loan.Borrower, "lent_at": loan.LentAt, "due_at": loan.DueAt}})
 	w.Header().Set("Location", "/api/v1/loans/"+strconv.FormatInt(loan.ID, 10))
 	writeJSON(w, http.StatusCreated, map[string]any{"data": h.loanJSON(*loan)})
 }
@@ -755,9 +800,16 @@ func (h *Handler) returnLoan(w http.ResponseWriter, r *http.Request) {
 	}
 	loan, err := h.Loans.Return(ctx, user.ID, id, body.ReturnedAt)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "loan.return", EntityType: "loan", EntityID: strconv.FormatInt(id, 10),
+			Status: audit.StatusFailure, Summary: "tried to return loan #" + strconv.FormatInt(id, 10),
+			Metadata: map[string]any{"loan_id": id, "reason": "return rejected"}})
 		h.loanError(ctx, w, user.ID, err, 0)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "loan.return", EntityType: "loan", EntityID: strconv.FormatInt(loan.ID, 10),
+		Summary: "marked " + loan.GameName + " returned from " + loan.Borrower + " through the API",
+		Metadata: map[string]any{"loan_id": loan.ID, "game_id": loan.GameID, "game_name": loan.GameName,
+			"borrower": loan.Borrower, "returned_at": loan.ReturnedAt}})
 	writeJSON(w, http.StatusOK, map[string]any{"data": h.loanJSON(*loan)})
 }
 
@@ -891,12 +943,20 @@ func (h *Handler) startSync(w http.ResponseWriter, r *http.Request) {
 	run, err := h.Sync.Start(user.ID, "api")
 	switch {
 	case errors.Is(err, collection.ErrNoBGGUsername):
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync without a username", Metadata: map[string]any{"reason": "no BGG username"}})
 		writeError(w, http.StatusConflict, "bgg_not_connected", "Connect a BoardGameGeek username in settings first.", nil)
 	case errors.Is(err, collection.ErrSyncRunning):
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync while one is running", Metadata: map[string]any{"reason": "sync already running"}})
 		writeError(w, http.StatusConflict, "sync_running", "A sync is already running.", nil)
 	case err != nil:
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync", Metadata: map[string]any{"reason": "start failed"}})
 		serverError(w, "start sync", err)
 	default:
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync",
+			Summary: "started a BGG sync through the API", Metadata: map[string]any{"trigger": "api"}})
 		writeJSON(w, http.StatusAccepted, map[string]any{"data": run})
 	}
 }
@@ -1074,4 +1134,53 @@ func (h *Handler) rateLimit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// patchedGameFields lists the non-secret collection field names present in an
+// API patch body so the audit row says what changed without copying content.
+func patchedGameFields(b collectionPatch) []string {
+	fields := make([]string, 0, 16)
+	if b.Owned != nil {
+		fields = append(fields, "owned")
+	}
+	if b.Wishlist != nil {
+		fields = append(fields, "wishlist")
+	}
+	if b.WantToPlay != nil {
+		fields = append(fields, "want_to_play")
+	}
+	if b.Preordered != nil {
+		fields = append(fields, "preordered")
+	}
+	if b.ForTrade != nil {
+		fields = append(fields, "for_trade")
+	}
+	if b.Favorite != nil {
+		fields = append(fields, "favorite")
+	}
+	if b.UserRating != nil || b.ClearRating {
+		fields = append(fields, "user_rating")
+	}
+	if b.Notes != nil {
+		fields = append(fields, "notes")
+	}
+	if b.SetupNotes != nil {
+		fields = append(fields, "setup_notes")
+	}
+	if b.AcquisitionDate != nil {
+		fields = append(fields, "acquisition_date")
+	}
+	if b.PricePaidCents != nil || b.ClearPrice {
+		fields = append(fields, "price_paid")
+	}
+	if b.Location != nil {
+		fields = append(fields, "location")
+	}
+	if b.Condition != nil {
+		fields = append(fields, "condition")
+	}
+	if b.Barcode != nil || b.ClearBarcode {
+		fields = append(fields, "barcode")
+	}
+	return fields
 }

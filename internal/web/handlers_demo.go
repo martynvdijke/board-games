@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/observability"
 )
 
@@ -75,11 +76,13 @@ func (h *Handler) demoLogin(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := contextWithTimeout(r, 5*time.Second)
 	defer cancel()
-	var userID string
-	err := h.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE email=? AND is_demo=1`, h.Config.DemoUserEmail).Scan(&userID)
+	var userID, email, name, role string
+	err := h.DB.QueryRowContext(ctx, `SELECT id,email,name,role FROM users WHERE email=? AND is_demo=1`, h.Config.DemoUserEmail).Scan(&userID, &email, &name, &role)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		slog.Warn("demo login requested before the account exists")
+		h.recordAudit(r, audit.Event{Action: "auth.demo.login", EntityType: "user", Status: audit.StatusFailure,
+			Summary: "demo sign-in requested before the demo account exists", Metadata: map[string]any{"reason": "demo account missing"}})
 		http.NotFound(w, r)
 		return
 	case err != nil:
@@ -89,8 +92,13 @@ func (h *Handler) demoLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Auth.StartSession(w, r, userID); err != nil {
 		slog.Error("start demo session", "error", err)
+		h.recordAudit(r, audit.Event{Action: "auth.demo.login", EntityType: "user", EntityID: userID, Status: audit.StatusFailure,
+			Summary: "demo sign-in could not create a session", Metadata: map[string]any{"reason": "session creation failed"}})
 		http.Error(w, "could not create session", http.StatusInternalServerError)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "auth.demo.login", EntityType: "user", EntityID: userID,
+		ActorType: audit.ActorUser, ActorID: userID, ActorUsername: email, ActorName: name, ActorRole: role,
+		AuthMethod: "demo", Summary: "signed in through the demo account", Metadata: map[string]any{"role": role, "is_demo": true}})
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }

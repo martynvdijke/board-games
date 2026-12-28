@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/collection"
 	"boardgames/internal/loans"
@@ -70,9 +71,16 @@ func (h *Handler) createLoan(w http.ResponseWriter, r *http.Request) {
 		Notes:    attempt.Notes,
 	})
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "loan.create", EntityType: "game", EntityID: strconv.FormatInt(gameID, 10),
+			Summary: "tried to lend game #" + strconv.FormatInt(gameID, 10), Status: audit.StatusFailure,
+			Metadata: map[string]any{"game_id": gameID, "reason": loanMessage(err)}})
 		h.renderLendForm(w, r, gameID, attempt, loanMessage(err))
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "loan.create", EntityType: "loan", EntityID: strconv.FormatInt(loan.ID, 10),
+		Summary: "lent " + loan.GameName + " to " + loan.Borrower,
+		Metadata: map[string]any{"loan_id": loan.ID, "game_id": loan.GameID, "game_name": loan.GameName,
+			"borrower": loan.Borrower, "lent_at": loan.LentAt, "due_at": loan.DueAt}})
 	h.flashRedirect(w, r, "/games/"+strconv.FormatInt(gameID, 10), "Lent to "+loan.Borrower, "success")
 }
 
@@ -90,6 +98,13 @@ func (h *Handler) returnLoan(w http.ResponseWriter, r *http.Request) {
 	}
 	loan, err := h.Loans.Return(ctx, user.ID, id, "")
 	if err != nil {
+		status := audit.StatusFailure
+		if errors.Is(err, loans.ErrNotFound) {
+			status = audit.StatusDenied
+		}
+		h.recordAudit(r, audit.Event{Action: "loan.return", EntityType: "loan", EntityID: strconv.FormatInt(id, 10),
+			Summary: "tried to mark loan #" + strconv.FormatInt(id, 10) + " returned", Status: status,
+			Metadata: map[string]any{"loan_id": id, "reason": "not found or already returned"}})
 		if errors.Is(err, loans.ErrNotFound) {
 			h.flashRedirect(w, r, next, "That loan isn't here", "error")
 			return
@@ -97,6 +112,10 @@ func (h *Handler) returnLoan(w http.ResponseWriter, r *http.Request) {
 		h.flashRedirect(w, r, next, "We couldn't mark that loan returned", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "loan.return", EntityType: "loan", EntityID: strconv.FormatInt(loan.ID, 10),
+		Summary: "marked " + loan.GameName + " returned from " + loan.Borrower,
+		Metadata: map[string]any{"loan_id": loan.ID, "game_id": loan.GameID, "game_name": loan.GameName,
+			"borrower": loan.Borrower, "returned_at": loan.ReturnedAt}})
 	h.flashRedirect(w, r, next, loan.GameName+" is back on the shelf", "success")
 }
 

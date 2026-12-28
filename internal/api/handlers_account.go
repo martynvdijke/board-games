@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"boardgames/internal/account"
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 )
 
@@ -35,24 +37,43 @@ func (h *Handler) deleteMe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil || a == nil || a.User == nil {
+		h.recordAudit(r, audit.Event{Action: "account.delete", EntityType: "user", Status: audit.StatusDenied,
+			Summary:  "tried to delete an account without valid authentication",
+			Metadata: map[string]any{"reason": "unauthenticated"}})
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication is required.", nil)
 		return
 	}
+	deleteActor := audit.Actor{Type: audit.ActorUser, ID: a.User.ID, Username: a.User.Email, Name: a.User.Name,
+		Role: a.User.Role, AuthMethod: auth.AuditMethod(a.Via), IP: h.Auth.RequestIP(r), UserAgent: r.UserAgent()}
+	deleteEvent := func(status, reason string) audit.Event {
+		return audit.Event{ActorType: deleteActor.Type, ActorID: deleteActor.ID, ActorUsername: deleteActor.Username,
+			ActorName: deleteActor.Name, ActorRole: deleteActor.Role, AuthMethod: deleteActor.AuthMethod,
+			IP: deleteActor.IP, UserAgent: deleteActor.UserAgent, Action: "account.delete", EntityType: "user",
+			EntityID: a.User.ID, Status: status, Summary: "tried to delete their account through the API",
+			Metadata: map[string]any{"role": a.User.Role, "reason": reason}}
+	}
 	if h.Account == nil {
+		h.recordAudit(r, deleteEvent(audit.StatusFailure, "deletion not configured"))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Account deletion is not configured.", nil)
 		return
 	}
 	if err := h.Account.Delete(ctx, a.User.ID); err != nil {
 		switch {
 		case errors.Is(err, account.ErrLastAdmin):
+			h.recordAudit(r, deleteEvent(audit.StatusDenied, "last admin"))
 			writeError(w, http.StatusConflict, "last_admin", "The last admin account cannot be deleted. Promote another admin first.", nil)
 		case errors.Is(err, account.ErrNotFound):
+			h.recordAudit(r, deleteEvent(audit.StatusFailure, "not found"))
 			writeError(w, http.StatusNotFound, "not_found", "The account no longer exists.", nil)
 		default:
+			h.recordAudit(r, deleteEvent(audit.StatusFailure, "delete failed"))
 			serverError(w, "delete account", err)
 		}
 		return
 	}
+	deleted := deleteEvent(audit.StatusSuccess, "")
+	deleted.Summary = a.User.Email + " deleted their account through the API"
+	h.recordAudit(r, deleted)
 	if a.Via == "cookie" {
 		h.Auth.ClearSessionCookie(w)
 	}
@@ -92,6 +113,8 @@ func (h *Handler) exportMe(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "export account", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "account.export", EntityType: "user", EntityID: user.ID,
+		Summary: "exported their account data through the API", Metadata: map[string]any{"bytes": len(data)}})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="the-shelf-export.json"`)
 	w.Header().Set("Cache-Control", "no-store")
@@ -108,6 +131,8 @@ func (h *Handler) removePlayer(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
 	if name == "" {
+		h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play", Status: audit.StatusFailure,
+			Summary: "tried to remove a player name without supplying one", Metadata: map[string]any{"reason": "name required"}})
 		writeError(w, http.StatusBadRequest, "invalid_request", "A player name is required.", map[string]string{"name": "Enter the exact name to remove."})
 		return
 	}
@@ -121,6 +146,9 @@ func (h *Handler) removePlayer(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := h.Account.RemovePlayerName(ctx, user.ID, user.Role == "admin", name, mode == "anonymise")
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play", Status: audit.StatusFailure,
+			Summary:  "tried to remove a player name through the API",
+			Metadata: map[string]any{"mode": modeOrDefault(mode), "reason": "remove failed"}})
 		if errors.Is(err, account.ErrInvalid) {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error(), nil)
 			return
@@ -128,6 +156,9 @@ func (h *Handler) removePlayer(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "remove player name", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play",
+		Summary:  "removed a player name from " + strconv.FormatInt(n, 10) + " play row(s) through the API",
+		Metadata: map[string]any{"mode": modeOrDefault(mode), "rows": n}})
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"changed": n, "name": name, "mode": modeOrDefault(mode)}})
 }
 

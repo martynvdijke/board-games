@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/observability"
 )
@@ -41,7 +42,9 @@ func (h *Handler) deviceStart(w http.ResponseWriter, r *http.Request) {
 	if deviceName == "" {
 		deviceName = r.Host
 	}
-	start, err := h.Auth.StartDeviceAuthorization(r.Context(), ip, deviceName)
+	authCtx := auth.WithAuditActor(r.Context(), h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
+	start, err := h.Auth.StartDeviceAuthorization(authCtx, ip, deviceName)
 	if err != nil {
 		serverError(w, "start device authorization", err)
 		return
@@ -77,7 +80,9 @@ func (h *Handler) deviceToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "device_code is required.", map[string]string{"device_code": "required"})
 		return
 	}
-	token, err := h.Auth.PollDeviceAuthorization(r.Context(), body.DeviceCode)
+	authCtx := auth.WithAuditActor(r.Context(), h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
+	token, err := h.Auth.PollDeviceAuthorization(authCtx, body.DeviceCode)
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrDevicePending):

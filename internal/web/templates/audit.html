@@ -1,0 +1,83 @@
+{{define "content"}}
+{{$d := .Data}}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">Administration</p>
+    <h1 class="display display--compact">Audit log<span class="display-dot">.</span></h1>
+    <p class="lede">Who did what, to which item, from where — account events and shelf changes, newest first.</p>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="audit-filter-title">
+  <div class="panel-head">
+    <h2 id="audit-filter-title" class="section-title">Filter</h2>
+    <span class="status-badge">{{$d.Total}} event{{if ne $d.Total 1}}s{{end}}</span>
+  </div>
+  <form method="get" action="/admin/audit" class="stack">
+    <div class="field-grid">
+      <label class="field"><span>Actor</span><input type="text" name="actor" value="{{$d.Query.Actor}}" placeholder="email, name or user id" autocomplete="off"></label>
+      <label class="field"><span>Action</span><input type="text" name="action" value="{{$d.Query.Action}}" placeholder="auth.login or play.create" autocomplete="off"></label>
+      <label class="field"><span>Entity type</span><input type="text" name="entity_type" value="{{$d.Query.EntityType}}" placeholder="play, loan, user…" autocomplete="off"></label>
+      <label class="field"><span>Entity id</span><input type="text" name="entity_id" value="{{$d.Query.EntityID}}" autocomplete="off"></label>
+      <label class="field"><span>IP address</span><input type="text" name="ip" value="{{$d.Query.IP}}" autocomplete="off"></label>
+      <label class="field"><span>Status</span>
+        <select name="status">
+          <option value="" {{if eq $d.Query.Status ""}}selected{{end}}>Any</option>
+          <option value="success" {{if eq $d.Query.Status "success"}}selected{{end}}>Success</option>
+          <option value="failure" {{if eq $d.Query.Status "failure"}}selected{{end}}>Failure</option>
+          <option value="denied" {{if eq $d.Query.Status "denied"}}selected{{end}}>Denied</option>
+        </select>
+      </label>
+      <label class="field"><span>From</span><input type="date" name="from" value="{{$d.Query.From}}"></label>
+      <label class="field"><span>To</span><input type="date" name="to" value="{{$d.Query.To}}"></label>
+      <label class="field"><span>Per page</span>
+        <select name="limit">
+          <option value="25" {{if eq $d.Limit 25}}selected{{end}}>25</option>
+          <option value="50" {{if eq $d.Limit 50}}selected{{end}}>50</option>
+          <option value="100" {{if eq $d.Limit 100}}selected{{end}}>100</option>
+          <option value="200" {{if eq $d.Limit 200}}selected{{end}}>200</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button class="button button--primary" type="submit">Apply filters</button>
+      <a class="text-link" href="/admin/audit">Clear</a>
+      <a class="text-link" href="{{$d.QueryJSON}}" download="audit-log.json">JSON</a>
+    </div>
+  </form>
+</section>
+
+<section class="panel" aria-labelledby="audit-entries-title">
+  <div class="panel-head">
+    <h2 id="audit-entries-title" class="section-title">Events</h2>
+    <span class="fine-print">Page {{$d.Page}} of {{$d.PageCount}}</span>
+  </div>
+  {{if $d.Entries}}
+  <div class="table-scroll">
+    <table class="data-table">
+      <thead><tr><th scope="col">When</th><th scope="col">Actor</th><th scope="col">IP</th><th scope="col">Action</th><th scope="col">Entity</th><th scope="col">Summary</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+      <tbody>
+      {{range $d.Entries}}
+        <tr>
+          <td><time datetime="{{.CreatedAt}}">{{dateLong .CreatedAt}}</time><br><small>{{.CreatedAt}}</small></td>
+          <td>{{if .ActorUsername}}{{.ActorUsername}}{{else}}{{.ActorName}}{{end}}{{if .ActorRole}}<br><small>{{.ActorRole}} · {{.AuthMethod}}</small>{{else if .ActorType}}<br><small>{{.ActorType}}{{if .AuthMethod}} · {{.AuthMethod}}{{end}}</small>{{end}}</td>
+          <td>{{.IP}}{{if .UserAgent}}<br><small title="{{.UserAgent}}">{{truncate .UserAgent 48}}</small>{{end}}</td>
+          <td><code>{{.Action}}</code></td>
+          <td>{{.EntityType}}{{if .EntityID}} #{{.EntityID}}{{end}}</td>
+          <td>{{.Summary}}</td>
+          <td><span class="status-badge{{if eq .Status "success"}} is-owned{{end}}">{{.Status}}</span></td>
+          <td>{{if ne .Metadata "{}"}}<details><summary>Metadata</summary><pre><code>{{.Metadata}}</code></pre></details>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  <nav class="pagination" aria-label="Audit log pages">
+    {{if $d.PrevURL}}<a class="button button--small" href="{{$d.PrevURL}}">Newer</a>{{end}}
+    {{if $d.NextURL}}<a class="button button--small" href="{{$d.NextURL}}">Older</a>{{end}}
+  </nav>
+  {{else}}
+  <p class="panel-copy">No audit events match these filters.</p>
+  {{end}}
+</section>
+{{end}}

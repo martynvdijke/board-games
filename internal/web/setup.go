@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/collection"
 )
@@ -59,6 +60,9 @@ func (h *Handler) updateSetup(w http.ResponseWriter, r *http.Request) {
 		case !moved:
 			h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10)+"#setup", "That photo is already at the edge of the guide", "error")
 		default:
+			h.recordAudit(r, audit.Event{Action: "setup.image.reorder", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+				Summary:  "reordered a setup photo on game #" + strconv.FormatInt(id, 10),
+				Metadata: map[string]any{"image_id": r.PostForm.Get("image_id"), "op": op}})
 			h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10)+"#setup", "Setup guide reordered", "success")
 		}
 		return
@@ -66,6 +70,9 @@ func (h *Handler) updateSetup(w http.ResponseWriter, r *http.Request) {
 	notes := r.PostForm.Get("setup_notes")
 	patch := collection.CollectionPatch{SetupNotes: &notes}
 	if err := h.Games.Apply(ctx, user.ID, id, patch); err != nil {
+		h.recordAudit(r, audit.Event{Action: "setup.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+			Summary: "tried to save the setup guide for game #" + strconv.FormatInt(id, 10), Status: audit.StatusFailure,
+			Metadata: map[string]any{"reason": "save failed"}})
 		if errors.Is(err, collection.ErrNotFound) {
 			h.errorPage(w, r, http.StatusNotFound, "That game isn't on this shelf", nil)
 			return
@@ -73,6 +80,8 @@ func (h *Handler) updateSetup(w http.ResponseWriter, r *http.Request) {
 		h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10)+"#setup", err.Error(), "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "setup.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+		Summary: "saved the setup guide for game #" + strconv.FormatInt(id, 10), Metadata: map[string]any{"fields": []string{"setup_notes"}}})
 	h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10)+"#setup", "Setup guide saved", "success")
 }
 
@@ -175,6 +184,9 @@ func (h *Handler) uploadSetupImage(w http.ResponseWriter, r *http.Request) {
 		h.errorPage(w, r, http.StatusInternalServerError, "That photo couldn't be saved", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "setup.image.add", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+		Summary:  "added a setup photo to game #" + strconv.FormatInt(id, 10),
+		Metadata: map[string]any{"image_id": imageID, "content_type": contentType, "caption": caption}})
 	h.flashRedirect(w, r, redirect, "Setup photo added", "success")
 }
 
@@ -198,9 +210,15 @@ func (h *Handler) deleteSetupImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := os.Remove(filepath.Join(h.SetupMediaDir, filepath.Base(filename))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		h.recordAudit(r, audit.Event{Action: "setup.image.delete", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+			Summary: "removed setup photo " + r.PathValue("imageID") + " from game #" + strconv.FormatInt(id, 10),
+			Status:  audit.StatusFailure, Metadata: map[string]any{"image_id": r.PathValue("imageID"), "reason": "file cleanup failed"}})
 		h.flashRedirect(w, r, redirect, "The photo was removed but its file couldn't be deleted", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "setup.image.delete", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+		Summary:  "removed setup photo " + r.PathValue("imageID") + " from game #" + strconv.FormatInt(id, 10),
+		Metadata: map[string]any{"image_id": r.PathValue("imageID")}})
 	h.flashRedirect(w, r, redirect, "Setup photo removed", "success")
 }
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/observability"
 	"boardgames/internal/yearreview"
@@ -99,9 +100,16 @@ func (h *Handler) yearShareCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	share, err := h.YearReview.Create(r.Context(), user.ID, year, includePlayers)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "year_share.create", EntityType: "year_share", Status: audit.StatusFailure,
+			Summary:  "tried to create a public link for the " + strconv.Itoa(year) + " recap",
+			Metadata: map[string]any{"year": year, "include_players": includePlayers, "reason": "create failed"}})
 		h.errorPage(w, r, http.StatusInternalServerError, "We couldn't create that link", err)
 		return
 	}
+	// The share token is a bearer capability and is never written to the audit log.
+	h.recordAudit(r, audit.Event{Action: "year_share.create", EntityType: "year_share", EntityID: strconv.FormatInt(share.ID, 10),
+		Summary:  "published a public link for the " + strconv.Itoa(year) + " recap",
+		Metadata: map[string]any{"share_id": share.ID, "year": year, "include_players": includePlayers}})
 	h.flashRedirect(w, r, "/settings#year-review", "Public link ready: "+shareURL(h.Config.BaseURL, share.Token), "success")
 }
 
@@ -115,12 +123,20 @@ func (h *Handler) yearShareRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.YearReview.Revoke(r.Context(), user.ID, id); err != nil {
 		if errors.Is(err, yearreview.ErrNotFound) {
+			h.recordAudit(r, audit.Event{Action: "year_share.revoke", EntityType: "year_share", EntityID: strconv.FormatInt(id, 10),
+				Status: audit.StatusDenied, Summary: "tried to revoke a year-share link that was not found",
+				Metadata: map[string]any{"share_id": id}})
 			h.flashRedirect(w, r, "/settings#year-review", "That link isn't here", "error")
 			return
 		}
+		h.recordAudit(r, audit.Event{Action: "year_share.revoke", EntityType: "year_share", EntityID: strconv.FormatInt(id, 10),
+			Status: audit.StatusFailure, Summary: "tried to revoke year-share link #" + strconv.FormatInt(id, 10),
+			Metadata: map[string]any{"share_id": id, "reason": "revoke failed"}})
 		h.flashRedirect(w, r, "/settings#year-review", "We couldn't revoke that link", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "year_share.revoke", EntityType: "year_share", EntityID: strconv.FormatInt(id, 10),
+		Summary: "revoked year-share link #" + strconv.FormatInt(id, 10), Metadata: map[string]any{"share_id": id}})
 	h.flashRedirect(w, r, "/settings#year-review", "Link revoked. It now answers not found", "success")
 }
 
