@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/bgg"
 	"boardgames/internal/collection"
@@ -207,6 +208,8 @@ func (h *Handler) exportAccountData(w http.ResponseWriter, r *http.Request) {
 		h.errorPage(w, r, http.StatusInternalServerError, "We couldn't build your export", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "account.export", EntityType: "user", EntityID: user.ID,
+		Summary: "exported their account data", Metadata: map[string]any{"bytes": len(data)}})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="the-shelf-export.json"`)
 	w.Header().Set("Cache-Control", "no-store")
@@ -228,14 +231,21 @@ func (h *Handler) saveBGG(w http.ResponseWriter, r *http.Request) {
 		_, err := h.DB.ExecContext(ctx, `UPDATE user_settings SET bgg_username='',bgg_username_verified_at=NULL,bgg_sync_enabled=0,
 			bgg_sync_interval_seconds=?,updated_at=? WHERE user_id=?`, interval, db.Now(), user.ID)
 		if err != nil {
+			h.recordAudit(r, audit.Event{Action: "settings.bgg.save", EntityType: "settings", Status: audit.StatusFailure,
+				Summary: "tried to remove the BGG username", Metadata: map[string]any{"reason": "save failed"}})
 			h.flashRedirect(w, r, "/settings", "Settings couldn't be saved", "error")
 			return
 		}
+		h.recordAudit(r, audit.Event{Action: "settings.bgg.save", EntityType: "settings",
+			Summary:  "removed the BGG username and turned scheduled sync off",
+			Metadata: map[string]any{"bgg_username": "", "sync_enabled": false, "sync_interval": interval}})
 		h.flashRedirect(w, r, "/settings", "BGG username removed; scheduled sync is off", "success")
 		return
 	}
 	token, _ := h.Sync.APIToken(ctx)
 	if err := h.Sync.VerifyUsername(ctx, username, token); err != nil {
+		h.recordAudit(r, audit.Event{Action: "settings.bgg.save", EntityType: "settings", Status: audit.StatusFailure,
+			Summary: "tried to connect BGG username " + username, Metadata: map[string]any{"bgg_username": username, "reason": "verification failed"}})
 		_, _ = h.DB.ExecContext(ctx, `UPDATE user_settings SET bgg_username=?,bgg_username_verified_at=NULL,bgg_sync_enabled=0,
 			bgg_sync_interval_seconds=?,updated_at=? WHERE user_id=?`, username, interval, db.Now(), user.ID)
 		switch {
@@ -255,9 +265,14 @@ func (h *Handler) saveBGG(w http.ResponseWriter, r *http.Request) {
 	_, err := h.DB.ExecContext(ctx, `UPDATE user_settings SET bgg_username=?,bgg_username_verified_at=?,bgg_sync_enabled=?,
 		bgg_sync_interval_seconds=?,updated_at=? WHERE user_id=?`, username, now, boolInt(enabled), interval, now, user.ID)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "settings.bgg.save", EntityType: "settings", Status: audit.StatusFailure,
+			Summary: "tried to save BGG settings", Metadata: map[string]any{"reason": "save failed"}})
 		h.flashRedirect(w, r, "/settings", "Settings couldn't be saved", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "settings.bgg.save", EntityType: "settings",
+		Summary:  "connected BGG username " + username,
+		Metadata: map[string]any{"bgg_username": username, "sync_enabled": enabled, "sync_interval": interval}})
 	h.flashRedirect(w, r, "/settings", "BoardGameGeek account connected", "success")
 }
 
@@ -267,29 +282,41 @@ func (h *Handler) saveBGGToken(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
 	if user.Role != "admin" {
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings", Status: audit.StatusDenied,
+			Summary: "a non-admin tried to save the BGG API token", Metadata: map[string]any{"reason": "admin required"}})
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	_ = r.ParseForm()
 	token := strings.TrimSpace(r.PostForm.Get("bgg_api_token"))
 	if token == "" {
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to save an empty BGG API token", Metadata: map[string]any{"reason": "empty token"}})
 		h.flashRedirect(w, r, "/settings", "Enter a BoardGameGeek API token", "error")
 		return
 	}
 	switch err := h.Sync.ValidateAPIToken(ctx, token); {
 	case errors.Is(err, bgg.ErrUnauthorized):
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to save a BGG API token that BGG rejected", Metadata: map[string]any{"reason": "rejected by BGG"}})
 		h.flashRedirect(w, r, "/settings", "BGG rejected that API token", "error")
 		return
 	case err != nil:
 		slog.Warn("validate BGG API token", "error", err)
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to save a BGG API token that could not be verified", Metadata: map[string]any{"reason": "verification unavailable"}})
 		h.flashRedirect(w, r, "/settings", "The token couldn't be verified with BGG", "error")
 		return
 	}
 	if err := h.Sync.SetAPIToken(ctx, token); err != nil {
 		slog.Error("save BGG API token", "error", err)
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to save the BGG API token", Metadata: map[string]any{"reason": "save failed"}})
 		h.flashRedirect(w, r, "/settings", "The token couldn't be saved", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "settings.bgg_token.save", EntityType: "instance_settings",
+		Summary: "saved a new instance-wide BGG API token", Metadata: map[string]any{"token_set": true}})
 	h.flashRedirect(w, r, "/settings", "BGG API token saved. Save the BoardGameGeek connection again to verify your username.", "success")
 }
 
@@ -300,14 +327,20 @@ func (h *Handler) removeBGGToken(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
 	if user.Role != "admin" {
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.remove", EntityType: "instance_settings", Status: audit.StatusDenied,
+			Summary: "a non-admin tried to remove the BGG API token", Metadata: map[string]any{"reason": "admin required"}})
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	if err := h.Sync.SetAPIToken(ctx, ""); err != nil {
 		slog.Error("remove BGG API token", "error", err)
+		h.recordAudit(r, audit.Event{Action: "settings.bgg_token.remove", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to remove the BGG API token", Metadata: map[string]any{"reason": "save failed"}})
 		h.flashRedirect(w, r, "/settings", "The token couldn't be removed", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "settings.bgg_token.remove", EntityType: "instance_settings",
+		Summary: "removed the instance-wide BGG API token", Metadata: map[string]any{"token_set": false}})
 	h.flashRedirect(w, r, "/settings", "BGG API token removed", "success")
 }
 
@@ -316,13 +349,21 @@ func (h *Handler) startSync(w http.ResponseWriter, r *http.Request) {
 	_, err := h.Sync.Start(user.ID, "manual")
 	switch {
 	case errors.Is(err, collection.ErrNoBGGUsername):
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync without a username", Metadata: map[string]any{"reason": "no BGG username"}})
 		h.flashRedirect(w, r, "/settings", "Add a BoardGameGeek username first", "error")
 	case errors.Is(err, collection.ErrSyncRunning):
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync while one is running", Metadata: map[string]any{"reason": "sync already running"}})
 		h.flashRedirect(w, r, "/settings", "A sync is already running", "error")
 	case err != nil:
 		slog.Error("start sync", "error", err)
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync", Status: audit.StatusFailure,
+			Summary: "tried to start a BGG sync", Metadata: map[string]any{"reason": "start failed"}})
 		h.flashRedirect(w, r, "/settings", "The sync couldn't be started", "error")
 	default:
+		h.recordAudit(r, audit.Event{Action: "sync.start", EntityType: "sync",
+			Summary: "started a manual BGG sync", Metadata: map[string]any{"trigger": "manual"}})
 		h.flashRedirect(w, r, "/settings", "Sync started — this can take a few minutes", "success")
 	}
 }
@@ -355,14 +396,20 @@ func (h *Handler) saveTheme(w http.ResponseWriter, r *http.Request) {
 	switch theme {
 	case "light", "dark", "system":
 	default:
+		h.recordAudit(r, audit.Event{Action: "settings.theme", EntityType: "settings", Status: audit.StatusFailure,
+			Summary: "tried to save an invalid theme", Metadata: map[string]any{"reason": "invalid theme"}})
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid theme"})
 		return
 	}
 	_, err := h.DB.ExecContext(ctx, `UPDATE user_settings SET theme=?,updated_at=? WHERE user_id=?`, theme, db.Now(), user.ID)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "settings.theme", EntityType: "settings", Status: audit.StatusFailure,
+			Summary: "tried to save the theme", Metadata: map[string]any{"theme": theme, "reason": "save failed"}})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save theme"})
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "settings.theme", EntityType: "settings",
+		Summary: "changed the appearance theme to " + theme, Metadata: map[string]any{"theme": theme}})
 	http.SetCookie(w, &http.Cookie{Name: "shelf_theme", Value: theme, Path: "/", MaxAge: 31536000, SameSite: http.SameSiteLaxMode, HttpOnly: true, Secure: h.Config.SecureCookies()})
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
 		writeJSON(w, http.StatusOK, map[string]string{"theme": theme})
@@ -378,6 +425,8 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	name := strings.TrimSpace(r.PostForm.Get("name"))
 	if name == "" {
+		h.recordAudit(r, audit.Event{Action: "auth.token.create", EntityType: "token", Status: audit.StatusFailure,
+			Summary: "tried to create an API token without a name", Metadata: map[string]any{"reason": "name required"}})
 		h.flashRedirect(w, r, "/settings", "Give the token a name", "error")
 		return
 	}
@@ -388,14 +437,20 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(scopes) == 0 {
+		h.recordAudit(r, audit.Event{Action: "auth.token.create", EntityType: "token", Status: audit.StatusFailure,
+			Summary: "tried to create an API token without a scope", Metadata: map[string]any{"token_name": name, "reason": "scope required"}})
 		h.flashRedirect(w, r, "/settings", "Choose at least one scope", "error")
 		return
 	}
+	// The actor snapshot carries the request's IP and user agent into the auth
+	// package so the token event records where it was created from.
+	ctx = auth.WithAuditActor(ctx, h.Auth.ActorFromRequest(r))
 	raw, _, err := h.Auth.CreateToken(ctx, user.ID, name, scopes)
 	if err != nil {
 		h.flashRedirect(w, r, "/settings", "The token couldn't be created", "error")
 		return
 	}
+	audit.MarkRecorded(r.Context())
 	settings, _ := h.Auth.Settings(ctx, user.ID)
 	runs, _ := h.Sync.History(ctx, user.ID, 8)
 	tokens, _ := h.Auth.ListTokens(ctx, user.ID)
@@ -408,6 +463,8 @@ func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r, 5*time.Second)
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
+	ctx = auth.WithAuditActor(ctx, h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
 	if err := h.Auth.RevokeToken(ctx, user.ID, r.PathValue("id")); err != nil {
 		h.flashRedirect(w, r, "/settings", "The token couldn't be revoked", "error")
 		return
@@ -420,6 +477,8 @@ func (h *Handler) revokeSession(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
 	id := r.PathValue("id")
+	ctx = auth.WithAuditActor(ctx, h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
 	if err := h.Auth.RevokeSession(ctx, user.ID, id); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			h.errorPage(w, r, http.StatusNotFound, "That device has already been signed out", nil)
@@ -465,10 +524,14 @@ func (h *Handler) savePush(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
 	if user == nil || user.Role != "admin" {
+		h.recordAudit(r, audit.Event{Action: "settings.push.save", EntityType: "instance_settings", Status: audit.StatusDenied,
+			Summary: "a non-admin tried to change push settings", Metadata: map[string]any{"reason": "admin required"}})
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	if h.Push == nil {
+		h.recordAudit(r, audit.Event{Action: "settings.push.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to change push settings while push is unavailable", Metadata: map[string]any{"reason": "unavailable"}})
 		h.flashRedirect(w, r, "/settings#push", "Push notifications are not available", "error")
 		return
 	}
@@ -484,9 +547,18 @@ func (h *Handler) savePush(w http.ResponseWriter, r *http.Request) {
 	clear := r.PostForm.Has("push_clear_service_account")
 	if err := h.Push.SaveSettings(ctx, in, clear); err != nil {
 		slog.Warn("save push settings", "error", err)
+		h.recordAudit(r, audit.Event{Action: "settings.push.save", EntityType: "instance_settings", Status: audit.StatusFailure,
+			Summary: "tried to save push settings", Metadata: map[string]any{"reason": "save failed"}})
 		h.flashRedirect(w, r, "/settings#push", "Push settings couldn't be saved: "+err.Error(), "error")
 		return
 	}
+	// The service-account JSON and API key are write-only; only whether they
+	// were supplied is recorded.
+	h.recordAudit(r, audit.Event{Action: "settings.push.save", EntityType: "instance_settings",
+		Summary: "saved push notification settings",
+		Metadata: map[string]any{"push_enabled": in.Enabled, "project_id": in.ProjectID, "app_id": in.AppID,
+			"sender_id": in.SenderID, "push_api_key_set": in.APIKey != "", "service_account_set": in.ServiceAccount != "",
+			"service_account_cleared": clear}})
 	h.flashRedirect(w, r, "/settings#push", "Push notification settings saved", "success")
 }
 
@@ -496,6 +568,8 @@ func (h *Handler) sendPushTest(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
 	if user == nil || user.Role != "admin" {
+		h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device", Status: audit.StatusDenied,
+			Summary: "a non-admin tried to send a test notification", Metadata: map[string]any{"reason": "admin required"}})
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -511,15 +585,27 @@ func (h *Handler) sendPushTest(w http.ResponseWriter, r *http.Request) {
 		Title: "Test notification",
 		Body:  "The Shelf notifications are working.",
 	})
+	auditErr := func() {
+		h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device", Status: audit.StatusFailure,
+			Summary: "tried to send a test notification", Metadata: map[string]any{"sent": sent, "failed": failed}})
+	}
+	auditOK := func() {
+		h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device",
+			Summary: "sent a test notification", Metadata: map[string]any{"sent": sent, "failed": failed}})
+	}
 	switch {
 	case err != nil:
 		slog.Warn("send push test", "error", err)
+		auditErr()
 		h.flashRedirect(w, r, "/settings#push", "Test notification couldn't be sent: "+err.Error(), "error")
 	case sent == 0 && failed == 0:
+		auditErr()
 		h.flashRedirect(w, r, "/settings#push", "No devices are registered yet. Open the Android app once while push is enabled.", "error")
 	case failed > 0:
+		auditErr()
 		h.flashRedirect(w, r, "/settings#push", fmt.Sprintf("Test sent: %d delivered, %d failed", sent, failed), "error")
 	default:
+		auditOK()
 		h.flashRedirect(w, r, "/settings#push", fmt.Sprintf("Test notification sent to %d %s", sent, plural(sent, "device", "devices")), "success")
 	}
 }

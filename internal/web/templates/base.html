@@ -69,6 +69,7 @@
       <a href="/loans" {{if eq .Active "loans"}}aria-current="page"{{end}}><svg><use href="#i-out"/></svg><span>Loans</span></a>
       <a href="/stats" {{if eq .Active "stats"}}aria-current="page"{{end}}><svg><use href="#i-chart"/></svg><span>Stats</span></a>
       <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}><svg><use href="#i-settings"/></svg><span>Settings</span></a>
+      {{if eq .User.Role "admin"}}<a href="/admin/audit" {{if eq .Active "audit"}}aria-current="page"{{end}}><svg><use href="#i-book"/></svg><span>Audit</span></a>{{end}}
     </nav>
     <div class="header-actions">
       <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="Switch theme" title="Switch theme">
@@ -91,6 +92,7 @@
     <a href="/loans" {{if eq .Active "loans"}}aria-current="page"{{end}}><svg><use href="#i-out"/></svg><span>Loans</span></a>
     <a href="/stats" {{if eq .Active "stats"}}aria-current="page"{{end}}><svg><use href="#i-chart"/></svg><span>Stats</span></a>
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}><svg><use href="#i-settings"/></svg><span>Settings</span></a>
+    {{if eq .User.Role "admin"}}<a href="/admin/audit" {{if eq .Active "audit"}}aria-current="page"{{end}}><svg><use href="#i-book"/></svg><span>Audit</span></a>{{end}}
   </nav>
   <footer class="site-footer">
     <p>{{.AppName}} · a quiet home for games you actually play.</p>

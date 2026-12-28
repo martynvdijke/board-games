@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"boardgames/internal/account"
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 )
 
@@ -79,6 +80,8 @@ func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	_ = r.ParseForm()
 	if !strings.EqualFold(strings.TrimSpace(r.PostForm.Get("confirm")), "DELETE") {
+		h.recordAudit(r, audit.Event{Action: "account.delete", EntityType: "user", EntityID: user.ID, Status: audit.StatusFailure,
+			Summary: "tried to delete the account without typing DELETE", Metadata: map[string]any{"reason": "confirmation missing"}})
 		h.flashRedirect(w, r, "/settings", `Type DELETE to confirm account deletion.`, "error")
 		return
 	}
@@ -89,12 +92,18 @@ func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	err := h.Account.Delete(ctx, user.ID)
 	switch {
 	case errors.Is(err, account.ErrLastAdmin):
+		h.recordAudit(r, audit.Event{Action: "account.delete", EntityType: "user", EntityID: user.ID, Status: audit.StatusDenied,
+			Summary: "tried to delete the last admin account", Metadata: map[string]any{"reason": "last admin"}})
 		h.flashRedirect(w, r, "/settings", "This is the last admin account. Promote another admin before deleting it.", "error")
 		return
 	case err != nil:
+		h.recordAudit(r, audit.Event{Action: "account.delete", EntityType: "user", EntityID: user.ID, Status: audit.StatusFailure,
+			Summary: "tried to delete the account", Metadata: map[string]any{"reason": "delete failed"}})
 		h.flashRedirect(w, r, "/settings", "The account could not be deleted. Try again or contact the operator.", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "account.delete", EntityType: "user", EntityID: user.ID,
+		Summary: "deleted their account", Metadata: map[string]any{"role": user.Role}})
 	h.Auth.ClearSessionCookie(w)
 	h.flashRedirect(w, r, "/account/delete", "Your account has been deleted.", "success")
 }
@@ -120,16 +129,32 @@ func (h *Handler) removePlayerName(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := h.Account.RemovePlayerName(ctx, user.ID, user.Role == "admin", name, anonymise)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play", Status: audit.StatusFailure,
+			Summary:  "tried to remove a player name from their plays",
+			Metadata: map[string]any{"mode": modeOrDefaultName(anonymise), "reason": "remove failed"}})
 		h.flashRedirect(w, r, "/settings#privacy-controls", "The player name could not be removed.", "error")
 		return
 	}
 	if n == 0 {
+		h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play", Status: audit.StatusFailure,
+			Summary:  "no matching player name was found in their plays",
+			Metadata: map[string]any{"mode": modeOrDefaultName(anonymise), "rows": 0}})
 		h.flashRedirect(w, r, "/settings#privacy-controls", "No matching player name was found in your plays.", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "player.remove", EntityType: "play",
+		Summary:  "removed a player name from " + strconv.FormatInt(n, 10) + " play row(s)",
+		Metadata: map[string]any{"mode": modeOrDefaultName(anonymise), "rows": n}})
 	action := "removed"
 	if anonymise {
 		action = "anonymised"
 	}
 	h.flashRedirect(w, r, "/settings#privacy-controls", "Player name "+action+" on "+strconv.FormatInt(n, 10)+" row(s).", "success")
+}
+
+func modeOrDefaultName(anonymise bool) string {
+	if anonymise {
+		return "anonymise"
+	}
+	return "remove"
 }

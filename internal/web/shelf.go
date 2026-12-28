@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/collection"
 	"boardgames/internal/plays"
@@ -224,9 +225,16 @@ func (h *Handler) updateCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Games.Apply(ctx, user.ID, id, patch); err != nil {
+		h.recordAudit(r, audit.Event{Action: "collection.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+			Summary: "tried to update shelf details for game #" + strconv.FormatInt(id, 10), Status: audit.StatusFailure,
+			Metadata: map[string]any{"reason": "validation or save failed"}})
 		h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10), err.Error(), "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "collection.update", EntityType: "game", EntityID: strconv.FormatInt(id, 10),
+		Summary: "updated shelf details for game #" + strconv.FormatInt(id, 10),
+		Metadata: map[string]any{"fields": collectionPatchFields(patch), "owned": *patch.Owned, "wishlist": *patch.Wishlist,
+			"want_to_play": *patch.WantToPlay, "preordered": *patch.Preordered, "for_trade": *patch.ForTrade, "favorite": *patch.Favorite}})
 	h.flashRedirect(w, r, "/games/"+strconv.FormatInt(id, 10), "Shelf details saved", "success")
 }
 
@@ -284,10 +292,17 @@ func (h *Handler) createPlay(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	attempt, in := parsePlayForm(r)
 	settings := h.settingsFor(r, user.ID)
-	if _, err := h.Plays.Create(ctx, user.ID, in, settings.Timezone); err != nil {
+	created, err := h.Plays.Create(ctx, user.ID, in, settings.Timezone)
+	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "play.create", EntityType: "play", Status: audit.StatusFailure,
+			Summary: "tried to log a play", Metadata: map[string]any{"game_id": in.GameID, "reason": "validation failed"}})
 		h.renderPlayForm(w, r, attempt, "new", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.create", EntityType: "play", EntityID: created.ID,
+		Summary: "logged a play of " + created.GameName,
+		Metadata: map[string]any{"play_id": created.ID, "game_id": created.GameID, "game_name": created.GameName,
+			"played_at": created.PlayedAt, "quantity": created.Quantity, "players": len(created.Players)}})
 	h.flashRedirect(w, r, "/plays", "Play logged", "success")
 }
 
@@ -324,10 +339,17 @@ func (h *Handler) updatePlay(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	attempt, in := parsePlayForm(r)
 	settings := h.settingsFor(r, user.ID)
-	if _, err := h.Plays.Update(ctx, user.ID, r.PathValue("id"), in, settings.Timezone); err != nil {
+	playID := r.PathValue("id")
+	updated, err := h.Plays.Update(ctx, user.ID, playID, in, settings.Timezone)
+	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "play.update", EntityType: "play", EntityID: playID, Status: audit.StatusFailure,
+			Summary: "tried to update play " + playID, Metadata: map[string]any{"play_id": playID, "reason": "validation failed"}})
 		h.renderPlayForm(w, r, attempt, "edit", err)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.update", EntityType: "play", EntityID: playID,
+		Summary:  "updated play " + playID + " of " + updated.GameName,
+		Metadata: map[string]any{"play_id": playID, "game_id": updated.GameID, "played_at": updated.PlayedAt}})
 	h.flashRedirect(w, r, "/plays", "Play updated", "success")
 }
 
@@ -335,10 +357,15 @@ func (h *Handler) deletePlay(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r, 10*time.Second)
 	defer cancel()
 	user := auth.UserFromContext(r.Context())
-	if err := h.Plays.Delete(ctx, user.ID, r.PathValue("id")); err != nil {
+	playID := r.PathValue("id")
+	if err := h.Plays.Delete(ctx, user.ID, playID); err != nil {
+		h.recordAudit(r, audit.Event{Action: "play.delete", EntityType: "play", EntityID: playID, Status: audit.StatusFailure,
+			Summary: "tried to delete play " + playID, Metadata: map[string]any{"play_id": playID, "reason": "not found or imported from BGG"}})
 		h.flashRedirect(w, r, "/plays", "That play couldn't be deleted", "error")
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "play.delete", EntityType: "play", EntityID: playID,
+		Summary: "deleted play " + playID, Metadata: map[string]any{"play_id": playID}})
 	h.flashRedirect(w, r, "/plays", "Play deleted", "success")
 }
 
@@ -538,4 +565,11 @@ func pageWindow(current, total int) []int {
 		out = append(out, i)
 	}
 	return out
+}
+
+// collectionPatchFields names the shelf fields a collection update form
+// submits, without copying free-text notes into the audit detail.
+func collectionPatchFields(_ collection.CollectionPatch) []string {
+	return []string{"owned", "wishlist", "want_to_play", "preordered", "for_trade", "favorite", "user_rating",
+		"notes", "acquisition_date", "location", "condition", "price_paid"}
 }

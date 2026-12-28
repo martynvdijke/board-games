@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/observability"
 	"boardgames/internal/ratelimit"
@@ -125,6 +126,8 @@ func (h *Handler) deviceApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	ctx = auth.WithAuditActor(ctx, h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
 	if err := h.Auth.ApproveDeviceAuthorization(ctx, a.User.ID, code); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			fails.RecordFailure(attemptKey)
@@ -158,6 +161,8 @@ func (h *Handler) deviceDeny(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.FormValue("code"))
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	ctx = auth.WithAuditActor(ctx, h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
 	if err := h.Auth.DenyDeviceAuthorization(ctx, a.User.ID, code); err != nil {
 		if errors.Is(err, auth.ErrNotFound) {
 			data := deviceView{
@@ -206,7 +211,9 @@ func (h *Handler) deviceStartJSON(w http.ResponseWriter, r *http.Request) {
 	if deviceName == "" {
 		deviceName = r.Host
 	}
-	start, err := h.Auth.StartDeviceAuthorization(r.Context(), ip, deviceName)
+	startCtx := auth.WithAuditActor(r.Context(), h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
+	start, err := h.Auth.StartDeviceAuthorization(startCtx, ip, deviceName)
 	if err != nil {
 		slog.Error("start device authorization", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "server_error", "error_description": "Could not start sign-in."})
@@ -246,7 +253,9 @@ func (h *Handler) devicePollJSON(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "device_code is required."})
 		return
 	}
-	token, err := h.Auth.PollDeviceAuthorization(r.Context(), body.DeviceCode)
+	pollCtx := auth.WithAuditActor(r.Context(), h.Auth.ActorFromRequest(r))
+	audit.MarkRecorded(r.Context())
+	token, err := h.Auth.PollDeviceAuthorization(pollCtx, body.DeviceCode)
 	if err != nil {
 		status := http.StatusBadRequest
 		payload := map[string]any{}

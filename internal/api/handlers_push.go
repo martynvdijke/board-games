@@ -2,8 +2,10 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/auth"
 	"boardgames/internal/push"
 )
@@ -83,9 +85,16 @@ func (h *Handler) handleUpsertPushDevice(w http.ResponseWriter, r *http.Request)
 		AppVersion: strings.TrimSpace(input.AppVersion),
 	})
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "push.device.register", EntityType: "push_device", Status: audit.StatusFailure,
+			Summary: "tried to register a push device", Metadata: map[string]any{"platform": platform, "reason": "register failed"}})
 		writeError(w, http.StatusInternalServerError, "internal_error", "The device could not be registered.", nil)
 		return
 	}
+	// The FCM registration token is a credential and is never written to the audit log.
+	h.recordAudit(r, audit.Event{Action: "push.device.register", EntityType: "push_device", EntityID: strconv.FormatInt(device.ID, 10),
+		Summary: "registered a push device",
+		Metadata: map[string]any{"device_id": device.ID, "platform": platform, "device_name": strings.TrimSpace(input.DeviceName),
+			"app_version": strings.TrimSpace(input.AppVersion)}})
 	writeJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"id": device.ID}})
 }
 
@@ -104,9 +113,13 @@ func (h *Handler) handleDeletePushDevice(w http.ResponseWriter, r *http.Request)
 	}
 	user := auth.UserFromContext(r.Context())
 	if err := h.Push.DeleteDevice(r.Context(), user.ID, token); err != nil {
+		h.recordAudit(r, audit.Event{Action: "push.device.delete", EntityType: "push_device", Status: audit.StatusFailure,
+			Summary: "tried to remove a push device", Metadata: map[string]any{"reason": "delete failed"}})
 		writeError(w, http.StatusInternalServerError, "internal_error", "The device could not be removed.", nil)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "push.device.delete", EntityType: "push_device",
+		Summary: "removed a push device", Metadata: map[string]any{"reason": "user request"}})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -115,13 +128,21 @@ func (h *Handler) handleDeletePushDevice(w http.ResponseWriter, r *http.Request)
 func (h *Handler) handlePushTest(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	if user == nil || user.Role != "admin" {
+		h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device", Status: audit.StatusDenied,
+			Summary:  "a non-admin tried to send a test notification through the API",
+			Metadata: map[string]any{"reason": "admin required"}})
 		writeError(w, http.StatusForbidden, "forbidden", "Only an administrator can send a test notification.", nil)
 		return
 	}
 	sent, failed, err := h.PushNotifier.Send(r.Context(), testNotification)
 	if err != nil {
+		h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device", Status: audit.StatusFailure,
+			Summary:  "tried to send a test notification through the API",
+			Metadata: map[string]any{"sent": sent, "failed": failed, "reason": "push unavailable"}})
 		writeError(w, http.StatusConflict, "push_unavailable", err.Error(), nil)
 		return
 	}
+	h.recordAudit(r, audit.Event{Action: "push.test", EntityType: "push_device",
+		Summary: "sent a test notification through the API", Metadata: map[string]any{"sent": sent, "failed": failed}})
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]int{"sent": sent, "failed": failed}})
 }

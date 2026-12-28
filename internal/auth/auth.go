@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/config"
 	"boardgames/internal/db"
 
@@ -300,45 +301,64 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
+	deny := func(outcome, reason string) {
+		m.RecordAudit(r.Context(), r, audit.Event{
+			ActorType:  audit.ActorAnonymous,
+			AuthMethod: "oidc",
+			Action:     "auth.oidc.callback." + outcome,
+			EntityType: "user",
+			Summary:    "OIDC sign-in failed: " + reason,
+			Metadata:   map[string]any{"reason": reason},
+			Status:     audit.StatusDenied,
+		})
+	}
 	state, err := m.readStateCookie(r)
 	m.clearStateCookie(w)
 	if err != nil {
 		slog.Warn("OIDC callback rejected", "error", err)
+		deny("failure", "invalid or expired state")
 		http.Error(w, "Sign-in could not be verified. Please start again.", http.StatusBadRequest)
 		return
 	}
 	if r.URL.Query().Get("state") == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("state")), []byte(state.State)) != 1 {
+		deny("failure", "state mismatch")
 		http.Error(w, "Sign-in could not be verified. Please start again.", http.StatusBadRequest)
 		return
 	}
 	if providerErr := r.URL.Query().Get("error"); providerErr != "" {
 		slog.Warn("OIDC provider error", "error", providerErr)
+		deny("failure", "provider declined the sign-in")
 		http.Error(w, "The identity provider declined the sign-in. Please try again.", http.StatusUnauthorized)
 		return
 	}
 	if err := m.Discover(r.Context()); err != nil {
+		deny("failure", "identity provider unavailable")
 		http.Error(w, "Sign-in is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
 		return
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
+		deny("failure", "missing authorization code")
 		http.Error(w, "Sign-in could not be completed.", http.StatusBadRequest)
 		return
 	}
 	token, err := m.oauth.Exchange(r.Context(), code, oauth2.SetAuthURLParam("code_verifier", state.Verifier))
 	if err != nil {
 		slog.Warn("OIDC token exchange failed", "error", err)
+		deny("failure", "token exchange failed")
 		http.Error(w, "Sign-in could not be completed. Please try again.", http.StatusBadGateway)
 		return
 	}
 	rawID, ok := token.Extra("id_token").(string)
 	if !ok || rawID == "" {
+		deny("failure", "missing identity token")
 		http.Error(w, "The identity provider did not return an identity token.", http.StatusBadGateway)
 		return
 	}
 	idToken, err := m.verifier.Verify(r.Context(), rawID)
 	if err != nil {
 		slog.Warn("ID token verification failed", "error", err)
+		deny("failure", "identity token verification failed")
 		http.Error(w, "Sign-in could not be verified. Please try again.", http.StatusUnauthorized)
 		return
 	}
@@ -350,21 +370,34 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 		Picture       string `json:"picture"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
+		deny("failure", "unreadable identity claims")
 		http.Error(w, "Sign-in could not be completed.", http.StatusBadGateway)
 		return
 	}
 	if !validNonce(idToken, state.Nonce) {
+		deny("failure", "nonce mismatch")
 		http.Error(w, "Sign-in could not be verified. Please start again.", http.StatusBadRequest)
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
 	if email == "" {
+		deny("failure", "no verified email address")
 		http.Error(w, "The identity provider did not share a verified email address.", http.StatusForbidden)
 		return
 	}
 	verified := claims.EmailVerified == nil || *claims.EmailVerified
 	if !m.Allowed(email, verified) {
 		slog.Warn("login denied by allowlist", "email", email)
+		m.RecordAudit(r.Context(), r, audit.Event{
+			ActorType:     audit.ActorAnonymous,
+			ActorUsername: email,
+			AuthMethod:    "oidc",
+			Action:        "auth.oidc.callback.denied",
+			EntityType:    "user",
+			Summary:       "OIDC sign-in denied by allowlist for " + email,
+			Metadata:      map[string]any{"reason": "allowlist", "email_verified": verified},
+			Status:        audit.StatusDenied,
+		})
 		http.Error(w, "This account is not allowed to access this shelf.", http.StatusForbidden)
 		return
 	}
@@ -375,14 +408,35 @@ func (m *Manager) Callback(w http.ResponseWriter, r *http.Request) {
 	u, err := m.UpsertUser(r.Context(), email, name, claims.Picture, verified)
 	if err != nil {
 		slog.Error("upsert user failed", "error", err)
+		m.RecordAudit(r.Context(), r, audit.Event{
+			ActorType:     audit.ActorAnonymous,
+			ActorUsername: email,
+			AuthMethod:    "oidc",
+			Action:        "auth.oidc.callback.failure",
+			EntityType:    "user",
+			Summary:       "OIDC sign-in failed while provisioning " + email,
+			Metadata:      map[string]any{"reason": "provisioning failed"},
+			Status:        audit.StatusFailure,
+		})
 		http.Error(w, "Could not create your account.", http.StatusInternalServerError)
 		return
 	}
 	if err := m.StartSession(w, r, u.ID); err != nil {
 		slog.Error("create session failed", "error", err)
+		m.RecordAuditActor(r.Context(), r, audit.Actor{Type: audit.ActorUser, ID: u.ID, Username: u.Email, Name: u.Name, Role: u.Role, AuthMethod: "oidc"}, audit.Event{
+			Action: "auth.oidc.callback.failure", EntityType: "user", EntityID: u.ID,
+			Summary:  u.Email + " signed in but the session could not be created",
+			Metadata: map[string]any{"reason": "session creation failed"}, Status: audit.StatusFailure,
+		})
 		http.Error(w, "Could not start your session.", http.StatusInternalServerError)
 		return
 	}
+	m.RecordAuditActor(r.Context(), r, audit.Actor{Type: audit.ActorUser, ID: u.ID, Username: u.Email, Name: u.Name, Role: u.Role, AuthMethod: "oidc"}, audit.Event{
+		Action: "auth.oidc.callback.success", EntityType: "user", EntityID: u.ID,
+		Summary:  u.Email + " signed in with OIDC",
+		Metadata: map[string]any{"role": u.Role},
+		Status:   audit.StatusSuccess,
+	})
 	http.Redirect(w, r, safeReturnTo(state.ReturnTo), http.StatusSeeOther)
 }
 
@@ -556,7 +610,28 @@ func (m *Manager) StartSession(w http.ResponseWriter, r *http.Request, userID st
 		return err
 	}
 	m.setSessionCookie(w, raw, expires)
+	m.recordSessionCreate(r, userID)
 	return nil
+}
+
+// recordSessionCreate writes the auth.session.create audit row for a freshly
+// minted browser or device session. It never stores the token or CSRF secret.
+func (m *Manager) recordSessionCreate(r *http.Request, userID string) {
+	actor := m.ActorFromRequest(r)
+	if actor.ID == "" || actor.Type == audit.ActorAnonymous {
+		actor = m.actorForUser(r.Context(), userID)
+		actor.IP = m.RequestIP(r)
+		actor.UserAgent = r.UserAgent()
+	}
+	if actor.AuthMethod == "" || actor.AuthMethod == "none" {
+		actor.AuthMethod = "session"
+	}
+	m.RecordAuditActor(r.Context(), r, actor, audit.Event{
+		Action: "auth.session.create", EntityType: "session", EntityID: userID,
+		Summary:  actor.Username + " started a session",
+		Metadata: map[string]any{"user_id": userID, "role": actor.Role},
+		Status:   audit.StatusSuccess,
+	})
 }
 
 // setSessionCookie writes the browser session cookie with an expiry driven by
@@ -683,9 +758,26 @@ func (m *Manager) ClearSessionCookie(w http.ResponseWriter) {
 
 // Logout deletes the current session and clears the cookie.
 func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
+	actor := m.ActorFromRequest(r)
+	removed := false
 	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
-		_, _ = m.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE token_hash=?`, hashToken(c.Value))
+		if res, err := m.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE token_hash=?`, hashToken(c.Value)); err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				removed = true
+			}
+		}
 	}
+	summary := actor.Username + " signed out"
+	if actor.Username == "" {
+		summary = "Signed out"
+	}
+	event := audit.Event{
+		Action: "auth.logout", EntityType: "session",
+		Summary:  summary,
+		Metadata: map[string]any{"removed": removed},
+		Status:   audit.StatusSuccess,
+	}
+	m.RecordAuditActor(r.Context(), r, actor, event)
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
@@ -758,8 +850,18 @@ func (m *Manager) RevokeSession(ctx context.Context, userID, sessionID string) e
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		m.recordForUser(ctx, userID, audit.Event{
+			Action: "auth.session.revoke", EntityType: "session", EntityID: sessionID,
+			Summary:  "tried to revoke a session that was not found",
+			Metadata: map[string]any{"session_id": sessionID}, Status: audit.StatusFailure,
+		})
 		return ErrNotFound
 	}
+	m.recordForUser(ctx, userID, audit.Event{
+		Action: "auth.session.revoke", EntityType: "session", EntityID: sessionID,
+		Summary:  "revoked a browser session",
+		Metadata: map[string]any{"session_id": sessionID}, Status: audit.StatusSuccess,
+	})
 	return nil
 }
 
@@ -795,6 +897,9 @@ func (m *Manager) RequireCSRF(next http.Handler) http.Handler {
 			u, err := url.Parse(origin)
 			base, _ := url.Parse(m.cfg.BaseURL)
 			if err != nil || u.Scheme != base.Scheme || !strings.EqualFold(u.Host, base.Host) {
+				m.RecordAudit(r.Context(), r, audit.Event{Action: "auth.csrf.failure", EntityType: "request",
+					Status: audit.StatusDenied, Summary: "rejected a cross-origin state-changing request",
+					Metadata: map[string]any{"reason": "origin mismatch", "method": r.Method, "path": r.URL.Path}})
 				http.Error(w, "cross-origin request rejected", http.StatusForbidden)
 				return
 			}
@@ -804,6 +909,9 @@ func (m *Manager) RequireCSRF(next http.Handler) http.Handler {
 			token = r.FormValue("csrf_token")
 		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(a.CSRFToken)) != 1 {
+			m.RecordAudit(r.Context(), r, audit.Event{Action: "auth.csrf.failure", EntityType: "request",
+				Status: audit.StatusDenied, Summary: "rejected a state-changing request with an invalid CSRF token",
+				Metadata: map[string]any{"reason": "invalid CSRF token", "method": r.Method, "path": r.URL.Path}})
 			http.Error(w, "invalid CSRF token", http.StatusForbidden)
 			return
 		}
@@ -822,6 +930,15 @@ func (m *Manager) AuthenticateBearer(next http.Handler) http.Handler {
 		raw := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 		a, err := m.TokenAuth(r.Context(), raw)
 		if err != nil {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				m.RecordAudit(r.Context(), r, audit.Event{
+					ActorType: audit.ActorAnonymous, AuthMethod: "bearer", Action: "auth.api.unauthorized",
+					EntityType: "request", Status: audit.StatusDenied,
+					Summary:  "rejected an unauthenticated " + r.Method + " request to " + r.URL.Path,
+					Metadata: map[string]any{"method": r.Method, "path": r.URL.Path, "reason": "invalid or expired token"},
+				})
+			}
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "The token is invalid or expired.", nil)
 			return
 		}
@@ -935,6 +1052,12 @@ func (m *Manager) CreateToken(ctx context.Context, userID, name string, scopes [
 	if err != nil {
 		return "", nil, err
 	}
+	m.recordForUser(ctx, userID, audit.Event{
+		Action: "auth.token.create", EntityType: "token", EntityID: t.ID,
+		Summary:  "created API token " + t.Name,
+		Metadata: map[string]any{"token_id": t.ID, "token_name": t.Name, "token_prefix": t.Prefix, "scopes": clean},
+		Status:   audit.StatusSuccess,
+	})
 	return raw, t, nil
 }
 
@@ -987,8 +1110,18 @@ func (m *Manager) RevokeToken(ctx context.Context, userID, tokenID string) error
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
+		m.recordForUser(ctx, userID, audit.Event{
+			Action: "auth.token.revoke", EntityType: "token", EntityID: tokenID,
+			Summary:  "tried to revoke an API token that was not found",
+			Metadata: map[string]any{"token_id": tokenID}, Status: audit.StatusFailure,
+		})
 		return ErrNotFound
 	}
+	m.recordForUser(ctx, userID, audit.Event{
+		Action: "auth.token.revoke", EntityType: "token", EntityID: tokenID,
+		Summary:  "revoked API token " + tokenID,
+		Metadata: map[string]any{"token_id": tokenID}, Status: audit.StatusSuccess,
+	})
 	return nil
 }
 

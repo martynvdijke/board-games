@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"boardgames/internal/audit"
 	"boardgames/internal/db"
 )
 
@@ -172,6 +173,20 @@ func (m *Manager) StartDeviceAuthorization(ctx context.Context, ip, deviceName s
 	if !inserted {
 		return nil, err
 	}
+	deviceActor := audit.Actor{Type: audit.ActorDevice, AuthMethod: "device", IP: ip, UserAgent: deviceName}
+	if a, ok := auditActorFromContext(ctx); ok {
+		deviceActor.IP = a.IP
+		deviceActor.UserAgent = a.UserAgent
+		if deviceActor.IP == "" {
+			deviceActor.IP = ip
+		}
+	}
+	m.RecordAuditActor(ctx, nil, deviceActor, audit.Event{
+		Action: "auth.device.start", EntityType: "device",
+		Summary:  "device sign-in requested by " + deviceName,
+		Metadata: map[string]any{"device_name": deviceName, "user_code": userCode},
+		Status:   audit.StatusSuccess,
+	})
 	verificationURI := strings.TrimRight(m.cfg.BaseURL, "/") + "/auth/device"
 	return &DeviceStart{
 		DeviceCode:              deviceCode,
@@ -235,6 +250,11 @@ func (m *Manager) GetDeviceRequest(ctx context.Context, userCode string) (*Devic
 func (m *Manager) ApproveDeviceAuthorization(ctx context.Context, userID, userCode string) error {
 	code, legacy, ok := normalizeUserCode(userCode)
 	if !ok {
+		m.recordForUser(ctx, userID, audit.Event{
+			Action: "auth.device.approve", EntityType: "device",
+			Summary:  "tried to approve a malformed device code",
+			Metadata: map[string]any{"outcome": "invalid_code"}, Status: audit.StatusFailure,
+		})
 		return ErrNotFound
 	}
 	keys := userCodeKeys(code, legacy)
@@ -249,6 +269,11 @@ func (m *Manager) ApproveDeviceAuthorization(ctx context.Context, userID, userCo
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
+		m.recordForUser(ctx, userID, audit.Event{
+			Action: "auth.device.approve", EntityType: "device",
+			Summary:  "approved a device sign-in request",
+			Metadata: map[string]any{"outcome": "approved"}, Status: audit.StatusSuccess,
+		})
 		return nil
 	}
 	// No row changed: allow repeating an approval by the same user while the
@@ -272,6 +297,11 @@ func (m *Manager) ApproveDeviceAuthorization(ctx context.Context, userID, userCo
 		expiresAt >= now {
 		return nil
 	}
+	m.recordForUser(ctx, userID, audit.Event{
+		Action: "auth.device.approve", EntityType: "device",
+		Summary:  "tried to approve an invalid or already handled device request",
+		Metadata: map[string]any{"outcome": "not_found"}, Status: audit.StatusFailure,
+	})
 	return ErrNotFound
 }
 
@@ -297,8 +327,18 @@ func (m *Manager) DenyDeviceAuthorization(ctx context.Context, userID, userCode 
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		m.recordForUser(ctx, userID, audit.Event{
+			Action: "auth.device.deny", EntityType: "device",
+			Summary:  "tried to deny an invalid or already handled device request",
+			Metadata: map[string]any{"outcome": "not_found"}, Status: audit.StatusFailure,
+		})
 		return ErrNotFound
 	}
+	m.recordForUser(ctx, userID, audit.Event{
+		Action: "auth.device.deny", EntityType: "device",
+		Summary:  "denied a device sign-in request",
+		Metadata: map[string]any{"outcome": "denied"}, Status: audit.StatusSuccess,
+	})
 	return nil
 }
 
@@ -307,6 +347,20 @@ func (m *Manager) DenyDeviceAuthorization(ctx context.Context, userID, userCode 
 func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string) (*DeviceToken, error) {
 	m.pruneTerminalDeviceAuthorizations(ctx)
 	hash := hashToken(deviceCode)
+	// pollActor is the device (or anonymous caller) polling for its token; the
+	// device code itself is never recorded.
+	pollActor := audit.Actor{Type: audit.ActorDevice, AuthMethod: "device"}
+	if a, ok := auditActorFromContext(ctx); ok {
+		pollActor.IP = a.IP
+		pollActor.UserAgent = a.UserAgent
+	}
+	failPoll := func(reason string) {
+		m.RecordAuditActor(ctx, nil, pollActor, audit.Event{
+			Action: "auth.device.poll", EntityType: "device", AuthMethod: "device",
+			Summary:  "device token poll did not succeed: " + reason,
+			Metadata: map[string]any{"reason": reason}, Status: audit.StatusFailure,
+		})
+	}
 	var userID, approvedAt, deniedAt, consumedAt sql.NullString
 	var expiresAt string
 	var ip, userAgent string
@@ -314,21 +368,25 @@ func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string
 		FROM device_authorizations WHERE device_code_hash=?`, hash).
 		Scan(&userID, &approvedAt, &deniedAt, &consumedAt, &expiresAt, &ip, &userAgent)
 	if errors.Is(err, sql.ErrNoRows) {
+		failPoll("invalid_grant")
 		return nil, ErrDeviceInvalid
 	}
 	if err != nil {
 		return nil, err
 	}
 	if consumedAt.Valid && consumedAt.String != "" {
+		failPoll("already_used")
 		return nil, ErrDeviceInvalid
 	}
 	nowTime := time.Now().UTC()
 	now := db.Timestamp(nowTime)
 	if expiresAt < now {
 		_, _ = m.db.ExecContext(ctx, `DELETE FROM device_authorizations WHERE device_code_hash=?`, hash)
+		failPoll("expired_token")
 		return nil, ErrDeviceExpired
 	}
 	if deniedAt.Valid && deniedAt.String != "" {
+		failPoll("access_denied")
 		return nil, ErrDeviceDenied
 	}
 	if !approvedAt.Valid || approvedAt.String == "" || !userID.Valid || userID.String == "" {
@@ -339,11 +397,13 @@ func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string
 	if err := m.db.QueryRowContext(ctx, `SELECT id,email,name,avatar_url,role,is_demo,coalesce(last_login_at,'') FROM users WHERE id=?`, userID.String).
 		Scan(&user.ID, &user.Email, &user.Name, &user.AvatarURL, &user.Role, &user.IsDemo, &user.LastLoginAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			failPoll("invalid_grant")
 			return nil, ErrDeviceInvalid
 		}
 		return nil, err
 	}
 	if user.IsDemo && !m.cfg.DemoUserEnabled {
+		failPoll("demo_disabled")
 		return nil, ErrDeviceInvalid
 	}
 
@@ -392,5 +452,16 @@ func (m *Manager) PollDeviceAuthorization(ctx context.Context, deviceCode string
 		}
 		return nil, err
 	}
+	successActor := pollActor
+	successActor.Type = audit.ActorUser
+	successActor.ID = user.ID
+	successActor.Username = user.Email
+	successActor.Name = user.Name
+	successActor.Role = user.Role
+	m.RecordAuditActor(ctx, nil, successActor, audit.Event{
+		Action: "auth.device.poll", EntityType: "user", EntityID: user.ID, AuthMethod: "device",
+		Summary:  user.Email + " signed in from a paired device",
+		Metadata: map[string]any{"role": user.Role}, Status: audit.StatusSuccess,
+	})
 	return &DeviceToken{Token: raw, ExpiresAt: expires, User: &user}, nil
 }

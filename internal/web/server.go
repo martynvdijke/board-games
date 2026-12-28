@@ -294,6 +294,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /settings/players/remove", h.requireUser(h.removePlayerName))
 	mux.HandleFunc("POST /settings/privacy", h.requireUser(h.savePrivacy))
 	mux.HandleFunc("GET /settings/export", h.requireUser(h.exportAccountData))
+	mux.HandleFunc("GET /admin/audit", h.requireAdmin(h.auditPage))
+	mux.HandleFunc("GET /admin/audit.json", h.requireAdmin(h.auditJSON))
 	mux.HandleFunc("GET /trmnl/preview", h.requireUser(h.trmnlPreview))
 
 	// Public share pages live on their own mux, outside LoadSession and
@@ -309,7 +311,10 @@ func (h *Handler) Routes() http.Handler {
 	// Spec-shaped public JSON endpoints bypass session loading and CSRF.
 	root.Handle("POST /auth/device/start", h.securityHeaders(http.HandlerFunc(h.deviceStartJSON)))
 	root.Handle("POST /auth/device/poll", h.securityHeaders(http.HandlerFunc(h.devicePollJSON)))
-	root.Handle("/", h.Auth.LoadSession(h.securityHeaders(h.Auth.RequireCSRF(mux))))
+	// The audit fallback sits after session loading (so the actor is known) and
+	// around CSRF protection (so a rejected mutation is still recorded), and it
+	// only writes a generic row when the handler recorded nothing richer.
+	root.Handle("/", h.Auth.LoadSession(h.securityHeaders(h.auditFallback(h.Auth.RequireCSRF(mux)))))
 	return root
 }
 
