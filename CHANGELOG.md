@@ -1,3 +1,10 @@
+# [1.24.0](https://github.com/martynvdijke/board-games/compare/v1.23.1...v1.24.0) (2026-12-28)
+
+
+### Features
+
+* add account and operation audit logging ([#55](https://github.com/martynvdijke/board-games/issues/55)) ([0d1d0eb](https://github.com/martynvdijke/board-games/commit/0d1d0ebf3027213cbf7c88b5e1e314d78f7a15c9))
+
 ## [1.23.1](https://github.com/martynvdijke/board-games/compare/v1.23.0...v1.23.1) (2026-12-27)
 
 
