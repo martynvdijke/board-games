@@ -88,9 +88,10 @@ also want to end it server-side.
 - Theme: system, light, or dark
 - Trigger a BGG sync and watch its progress
 - Camera scanner: look up games by box barcode, app QR label, or box-cover
-title OCR; see whether a game is in the collection and where it is stored,
-link unknown barcodes to existing games, and shelve games by scanning or
-choosing a location (camera permission is requested only when the scanner opens)
+title OCR (cover photos are also saved to the device gallery); see whether a
+game is in the collection and where it is stored, link unknown barcodes to
+existing games, and shelve games by scanning or choosing a location (camera
+permission is requested only when the scanner opens)
 - Printable/shareable QR label sheets for selected games and closet locations
 - Push notifications through Firebase Cloud Messaging, configured at runtime
   from the server, enabled once on first sign-in, and switchable per device in

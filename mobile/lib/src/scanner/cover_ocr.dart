@@ -1,3 +1,4 @@
+import 'package:gal/gal.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -10,13 +11,41 @@ abstract interface class CoverTitleReader {
   Future<String?> readTitleFromCamera();
 }
 
+typedef CoverPhotoSaver = Future<void> Function(String path);
+typedef CoverTextRecogniser = Future<String?> Function(String path);
+
 /// Camera capture via `image_picker` followed by on-device ML Kit text
-/// recognition (Latin script).
+/// recognition (Latin script). The captured cover photo is also saved to the
+/// device gallery; a save failure never blocks recognition.
 class MlKitCoverTitleReader implements CoverTitleReader {
-  MlKitCoverTitleReader({ImagePicker? picker})
-    : _picker = picker ?? ImagePicker();
+  MlKitCoverTitleReader({
+    ImagePicker? picker,
+    CoverPhotoSaver? savePhoto,
+    CoverTextRecogniser? recogniseText,
+  }) : _picker = picker ?? ImagePicker(),
+       _savePhoto = savePhoto ?? _saveToGallery,
+       _recogniseText = recogniseText ?? _recogniseWithMlKit;
 
   final ImagePicker _picker;
+  final CoverPhotoSaver _savePhoto;
+  final CoverTextRecogniser _recogniseText;
+
+  static Future<void> _saveToGallery(String path) => Gal.putImage(path);
+
+  static Future<String?> _recogniseWithMlKit(String path) async {
+    final recogniser = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final result = await recogniser.processImage(
+        InputImage.fromFilePath(path),
+      );
+      final text = result.text.trim();
+      return text.isEmpty ? null : text;
+    } catch (_) {
+      return null;
+    } finally {
+      await recogniser.close();
+    }
+  }
 
   @override
   Future<String?> readTitleFromCamera() async {
@@ -32,17 +61,12 @@ class MlKitCoverTitleReader implements CoverTitleReader {
     }
     if (photo == null) return null;
 
-    final recogniser = TextRecognizer(script: TextRecognitionScript.latin);
     try {
-      final result = await recogniser.processImage(
-        InputImage.fromFilePath(photo.path),
-      );
-      final text = result.text.trim();
-      return text.isEmpty ? null : text;
+      await _savePhoto(photo.path);
     } catch (_) {
-      return null;
-    } finally {
-      await recogniser.close();
+      // Saving the photo is a convenience; keep reading the cover regardless.
     }
+
+    return _recogniseText(photo.path);
   }
 }

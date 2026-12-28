@@ -68,7 +68,7 @@ Answer from the code, not aspiration. The current mapping:
 | App info and performance / diagnostics | Yes if OTLP is configured | No | Diagnostics | Yes | Server and client OpenTelemetry spans; disabled when endpoint is empty |
 | Device or other IDs | No | No | — | — | No advertising ID, no push token |
 | Location | No | No | — | — | No device location; shelf/play locations are typed text |
-| Contacts / calendar / SMS / photos | No | No | — | — | No photo library access; camera images are processed on-device by the scanner for barcode/QR/OCR and are never uploaded |
+| Contacts / calendar / SMS / photos | No | No | — | — | No photo library access; scanner camera images are processed on-device for barcode/QR/OCR. Cover photos are saved to the device gallery and never uploaded |
 
 Security practices:
 
@@ -102,10 +102,11 @@ diagnostics.
   targets **API 36**. Submit an Android App Bundle (`.aab`) targeting API 36 or
   newer, as Play requires.
 - Minimum Android version: 7.0 (API 24).
-- Permissions: `INTERNET`, `POST_NOTIFICATIONS`, and `CAMERA`; the camera
-  hardware feature is optional. Camera permission is requested only when the
-  scanner is opened, never at launch. No location, contacts or photo-library
-  permission is requested.
+- Permissions: `INTERNET`, `POST_NOTIFICATIONS`, `CAMERA`, and
+  `WRITE_EXTERNAL_STORAGE` (capped at Android 10 / API 29 for saving captured
+  cover photos to the gallery); the camera hardware feature is optional. Camera
+  permission is requested only when the scanner is opened, never at launch. No
+  location, contacts or photo-library permission is requested.
 - Cleartext traffic is disabled in the release manifest; debug builds may use
   `adb reverse` for local development.
 - `MainActivity` is the only exported component and is the launcher activity.
