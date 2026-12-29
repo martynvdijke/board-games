@@ -1,3 +1,10 @@
+# [1.26.0](https://github.com/martynvdijke/board-games/compare/v1.25.1...v1.26.0) (2026-12-29)
+
+
+### Features
+
+* **players:** save player profiles and autocomplete ([d2eaa4e](https://github.com/martynvdijke/board-games/commit/d2eaa4ee1828ccebe46aebcdd169056d35b26210))
+
 ## [1.25.1](https://github.com/martynvdijke/board-games/compare/v1.25.0...v1.25.1) (2026-12-28)
 
 # [1.25.0](https://github.com/martynvdijke/board-games/compare/v1.24.0...v1.25.0) (2026-12-28)
