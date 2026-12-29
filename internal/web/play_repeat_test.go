@@ -16,6 +16,7 @@ import (
 	"boardgames/internal/collection"
 	"boardgames/internal/config"
 	"boardgames/internal/db"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 	"boardgames/internal/venues"
 )
@@ -24,6 +25,7 @@ type playFormFixture struct {
 	handler *Handler
 	db      *sql.DB
 	repo    *plays.Repo
+	players *players.Repo
 	owner   *auth.User
 	other   *auth.User
 	gameID  int64
@@ -78,10 +80,12 @@ func setupPlayForm(t *testing.T) *playFormFixture {
 	}
 	games := collection.NewRepo(database)
 	repo := plays.NewRepo(database)
+	playersRepo := players.NewRepo(database)
 	venueRepo := venues.NewRepo(database)
 	repo.SetVenueResolver(venueRepo)
-	h := &Handler{Config: cfg, Auth: manager, Account: account.New(database), Games: games, Plays: repo, Venues: venueRepo, DB: database}
-	return &playFormFixture{handler: h, db: database, repo: repo, owner: owner, other: other, gameID: gameID, cookie: cookie, csrf: csrf}
+	repo.SetPlayerResolver(playersRepo)
+	h := &Handler{Config: cfg, Auth: manager, Account: account.New(database), Games: games, Plays: repo, Players: playersRepo, Venues: venueRepo, DB: database}
+	return &playFormFixture{handler: h, db: database, repo: repo, players: playersRepo, owner: owner, other: other, gameID: gameID, cookie: cookie, csrf: csrf}
 }
 
 func (f *playFormFixture) get(t *testing.T, path string) *httptest.ResponseRecorder {

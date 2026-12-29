@@ -21,6 +21,10 @@ no client-side database.
   location, and notes. Mark who was playing a game for the first time, and log
   the same group again in one click. Plays imported from BGG are read-only;
   locally logged plays can be edited or deleted.
+- **Players who stay people.** Recorded names are never rewritten, but each
+  play links to a canonical player so aliases can be merged explicitly and
+  profiles show plays, win rate, per-game records, head-to-head and preferred
+  weight. Player inputs autocomplete from your own history.
 - **Setup guides that turn into teach sheets.** Keep per-game setup notes and up
   to 40 numbered photos with captions, reorder them, and read them as ordered
   steps when you teach the game. Visible only to you.
@@ -113,7 +117,7 @@ shown once, stored only as SHA-256 hashes, and carry scopes:
 
 | Scope | Grants |
 | --- | --- |
-| `read` | `GET` access to your shelf, games, plays, stats, and sync status |
+| `read` | `GET` access to your shelf, games, plays, players, stats, and sync status |
 | `write` | Read plus shelf edits, play create/update/delete, and starting syncs |
 | `trmnl` | The dedicated TRMNL feed only |
 

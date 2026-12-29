@@ -25,6 +25,7 @@ import (
 	"boardgames/internal/loans"
 	"boardgames/internal/notify"
 	"boardgames/internal/observability"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 	"boardgames/internal/push"
 	"boardgames/internal/trmnl"
@@ -76,8 +77,10 @@ func run() error {
 	}
 	games := collection.NewRepo(database)
 	playRepo := plays.NewRepo(database)
+	playersRepo := players.NewRepo(database)
 	venueRepo := venues.NewRepo(database)
 	playRepo.SetVenueResolver(venueRepo)
+	playRepo.SetPlayerResolver(playersRepo)
 	pushStore := push.NewStore(database, cfg.SessionSecret)
 	pushNotifier := push.NewNotifier(pushStore)
 	channels := notify.Fanout{pushNotifier}
@@ -108,7 +111,7 @@ func run() error {
 	}
 
 	webHandler := &web.Handler{
-		Config: cfg, Auth: authManager, Account: accountService, Games: games, Plays: playRepo, Loans: loanRepo, Sync: syncService,
+		Config: cfg, Auth: authManager, Account: accountService, Games: games, Plays: playRepo, Players: playersRepo, Loans: loanRepo, Sync: syncService,
 		TRMNL: trmnlService, Images: images, YearReview: yearreview.NewStore(database), Venues: venueRepo,
 		Push: pushStore, PushNotifier: pushNotifier,
 		SetupMediaDir: setupMediaDir, DB: database, MetricsHandler: providers.MetricsHandler(),

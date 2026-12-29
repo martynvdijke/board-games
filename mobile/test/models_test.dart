@@ -121,4 +121,122 @@ void main() {
     expect(start.expiresIn, 600);
     expect(start.interval, 2);
   });
+
+  test('PlayPlayer keeps player_id optional and out of write payloads', () {
+    final linked = PlayPlayer.fromJson({
+      'name': 'Tom',
+      'score': '12',
+      'is_winner': true,
+      'is_first_play': false,
+      'player_id': 7,
+    });
+    expect(linked.playerId, 7);
+    expect(linked.toJson(), {
+      'name': 'Tom',
+      'score': '12',
+      'is_winner': true,
+      'is_first_play': false,
+    });
+
+    final legacy = PlayPlayer.fromJson({'name': 'Alex'});
+    expect(legacy.playerId, isNull);
+    expect(legacy.isFirstPlay, isFalse);
+  });
+
+  test('PlayerProfile parses aggregates and nested records', () {
+    final profile = PlayerProfile.fromJson({
+      'id': 7,
+      'name': 'Thomas',
+      'aliases': ['Thomas', 'Tom'],
+      'total_plays': 6,
+      'wins': 4,
+      'win_rate': 0.6667,
+      'show_rates': true,
+      'first_plays': 2,
+      'last_played_at': '2026-10-20',
+      'preferred_weight': 'Medium',
+      'per_game': [
+        {
+          'game_id': 3,
+          'game_name': 'Wingspan',
+          'plays': 4,
+          'wins': 3,
+          'win_rate': 0.75,
+        },
+      ],
+      'head_to_head': [
+        {
+          'player_id': 9,
+          'name': 'Sam',
+          'shared_plays': 3,
+          'wins': 2,
+          'opponent_wins': 1,
+        },
+      ],
+      'recent_plays': [
+        {
+          'play_id': 'p1',
+          'game_id': 3,
+          'game_name': 'Wingspan',
+          'name': 'Tom',
+          'played_at': '2026-10-20',
+          'won': true,
+        },
+      ],
+    });
+
+    expect(profile.otherAliases, ['Tom']);
+    expect(profile.playsLabel, '6 plays');
+    expect(profile.winsLabel, '4 wins');
+    expect(profile.firstPlaysLabel, '2 first plays');
+    expect(profile.perGame.single.playsLabel, '4 plays');
+    expect(profile.headToHead.single.sharedPlaysLabel, '3 shared plays');
+    expect(profile.recentPlays.single.whenLabel, '20 Oct 2026');
+    expect(profile.recentPlays.single.won, isTrue);
+  });
+
+  test('PlayerProfile tolerates missing fields and old show_rates', () {
+    final sparse = PlayerProfile.fromJson({
+      'id': 3,
+      'name': 'Sam',
+      'total_plays': 2,
+    });
+    expect(sparse.aliases, isEmpty);
+    expect(sparse.showRates, isFalse);
+    expect(sparse.perGame, isEmpty);
+    expect(sparse.headToHead, isEmpty);
+    expect(sparse.recentPlays, isEmpty);
+    expect(sparse.playsLabel, '2 plays');
+
+    final derived = PlayerProfile.fromJson({
+      'id': 4,
+      'name': 'Alex',
+      'total_plays': 3,
+    });
+    expect(derived.showRates, isTrue);
+  });
+
+  test('PlayerSummary parses aliases and first_plays list tolerance', () {
+    final summary = PlayerSummary.fromJson({
+      'id': 7,
+      'name': 'Thomas',
+      'plays': 12,
+      'wins': 5,
+      'last_played_at': '2026-10-20',
+      'aliases': ['thomas', 'Tom'],
+    });
+    expect(summary.playsLabel, '12 plays');
+    expect(summary.winsLabel, '5 wins');
+    expect(summary.otherAliases, ['Tom']);
+
+    final profile = PlayerProfile.fromJson({
+      'id': 7,
+      'name': 'Thomas',
+      'first_plays': [
+        {'game_id': 3, 'game_name': 'Wingspan', 'played_at': '2026-10-20'},
+      ],
+    });
+    expect(profile.firstPlays, 1);
+    expect(profile.firstPlayEntries.single.gameName, 'Wingspan');
+  });
 }

@@ -26,6 +26,7 @@ type Player struct {
 	Score    string `json:"score"`
 	IsWinner bool   `json:"is_winner"`
 	IsFirst  bool   `json:"is_first_play"`
+	PlayerID int64  `json:"player_id,omitempty"`
 }
 
 type Play struct {
@@ -66,10 +67,17 @@ type VenueResolver interface {
 	ResolveTx(ctx context.Context, tx *sql.Tx, userID, raw string) (int64, string, error)
 }
 
+// PlayerResolver links a recorded player name to a canonical player inside the
+// caller's transaction. internal/players.Repo implements it.
+type PlayerResolver interface {
+	ResolveTx(ctx context.Context, tx *sql.Tx, userID, raw string) (int64, error)
+}
+
 type Repo struct {
-	DB       *sql.DB
-	notifier notify.Notifier
-	venues   VenueResolver
+	DB             *sql.DB
+	notifier       notify.Notifier
+	venues         VenueResolver
+	playerResolver PlayerResolver
 }
 
 func NewRepo(database *sql.DB) *Repo { return &Repo{DB: database} }
@@ -81,6 +89,10 @@ func (r *Repo) SetNotifier(n notify.Notifier) { r.notifier = n }
 // SetVenueResolver installs venue normalisation for local play writes. Without
 // one, locations are stored as free text and location_id stays NULL.
 func (r *Repo) SetVenueResolver(v VenueResolver) { r.venues = v }
+
+// SetPlayerResolver installs canonical player linkage for play writes. Without
+// one, play_players.player_id stays NULL.
+func (r *Repo) SetPlayerResolver(p PlayerResolver) { r.playerResolver = p }
 
 // resolveLocation resolves a free-text location inside tx, returning the
 // canonical display name and the venue id (nil when there is no location).
@@ -188,7 +200,7 @@ func (r *Repo) Create(ctx context.Context, userID string, in Input, timezone str
 			}
 			return err
 		}
-		return insertPlayers(ctx, tx, id, in.Players)
+		return r.insertPlayers(ctx, tx, userID, id, in.Players)
 	})
 	if err != nil {
 		return nil, err
@@ -266,10 +278,24 @@ func nullableText(v string) any {
 	return v
 }
 
-func insertPlayers(ctx context.Context, tx *sql.Tx, playID string, players []Player) error {
+// insertPlayers records each player's trimmed name exactly as supplied. The
+// canonical player is a separate link: resolution never rewrites the recorded
+// text, so BGG-imported names stay faithful to the source.
+func (r *Repo) insertPlayers(ctx context.Context, tx *sql.Tx, userID, playID string, players []Player) error {
 	for i, p := range players {
-		_, err := tx.ExecContext(ctx, `INSERT INTO play_players(play_id,name,score,is_winner,is_first_play,position) VALUES(?,?,?,?,?,?)`,
-			playID, strings.TrimSpace(p.Name), strings.TrimSpace(p.Score), boolInt(p.IsWinner), boolInt(p.IsFirst), i)
+		name := strings.TrimSpace(p.Name)
+		var playerID any
+		if name != "" && r.playerResolver != nil {
+			id, err := r.playerResolver.ResolveTx(ctx, tx, userID, name)
+			if err != nil {
+				return err
+			}
+			if id > 0 {
+				playerID = id
+			}
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO play_players(play_id,name,score,is_winner,is_first_play,position,player_id) VALUES(?,?,?,?,?,?,?)`,
+			playID, name, strings.TrimSpace(p.Score), boolInt(p.IsWinner), boolInt(p.IsFirst), i, playerID)
 		if err != nil {
 			return err
 		}
@@ -320,7 +346,7 @@ func (r *Repo) Get(ctx context.Context, userID, id string) (*Play, error) {
 }
 
 func (r *Repo) players(ctx context.Context, playID string) []Player {
-	rows, err := r.DB.QueryContext(ctx, `SELECT name,score,is_winner,is_first_play FROM play_players WHERE play_id=? ORDER BY position,name`, playID)
+	rows, err := r.DB.QueryContext(ctx, `SELECT name,score,is_winner,is_first_play,COALESCE(player_id,0) FROM play_players WHERE play_id=? ORDER BY position,name`, playID)
 	if err != nil {
 		return nil
 	}
@@ -329,7 +355,7 @@ func (r *Repo) players(ctx context.Context, playID string) []Player {
 	for rows.Next() {
 		var p Player
 		var win, first int
-		if rows.Scan(&p.Name, &p.Score, &win, &first) == nil {
+		if rows.Scan(&p.Name, &p.Score, &win, &first, &p.PlayerID) == nil {
 			p.IsWinner = win == 1
 			p.IsFirst = first == 1
 			out = append(out, p)
@@ -360,7 +386,7 @@ func (r *Repo) Update(ctx context.Context, userID, id string, in Input, timezone
 		if _, err := tx.ExecContext(ctx, `DELETE FROM play_players WHERE play_id=?`, id); err != nil {
 			return err
 		}
-		return insertPlayers(ctx, tx, id, in.Players)
+		return r.insertPlayers(ctx, tx, userID, id, in.Players)
 	})
 	if err != nil {
 		return nil, err
@@ -453,7 +479,7 @@ func (r *Repo) playersPage(ctx context.Context, ids []string) map[string][]Playe
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := r.DB.QueryContext(ctx, `SELECT play_id,name,score,is_winner,is_first_play FROM play_players WHERE play_id IN (`+placeholders+`) ORDER BY position,name`, args...)
+	rows, err := r.DB.QueryContext(ctx, `SELECT play_id,name,score,is_winner,is_first_play,COALESCE(player_id,0) FROM play_players WHERE play_id IN (`+placeholders+`) ORDER BY position,name`, args...)
 	if err != nil {
 		return out
 	}
@@ -462,7 +488,7 @@ func (r *Repo) playersPage(ctx context.Context, ids []string) map[string][]Playe
 		var playID string
 		var p Player
 		var win, first int
-		if rows.Scan(&playID, &p.Name, &p.Score, &win, &first) == nil {
+		if rows.Scan(&playID, &p.Name, &p.Score, &win, &first, &p.PlayerID) == nil {
 			p.IsWinner = win == 1
 			p.IsFirst = first == 1
 			out[playID] = append(out[playID], p)
@@ -536,9 +562,14 @@ func (r *Repo) Stats(ctx context.Context, userID string, year int) (Statistics, 
 	}
 	rows.Close()
 
-	rows, err = r.DB.QueryContext(ctx, `SELECT MIN(pp.name), COUNT(*), COALESCE(SUM(pp.is_winner),0)
-		FROM play_players pp JOIN plays p ON p.id=pp.play_id WHERE p.user_id=?
-		GROUP BY lower(pp.name) ORDER BY 3 DESC, 2 DESC, 1 COLLATE NOCASE LIMIT 12`, userID)
+	rows, err = r.DB.QueryContext(ctx, `SELECT COALESCE(MAX(pl.name), MIN(pp.name)) AS name,
+		        COUNT(*) AS plays, COALESCE(SUM(pp.is_winner),0) AS wins
+		FROM play_players pp
+		JOIN plays p ON p.id=pp.play_id
+		LEFT JOIN players pl ON pl.id=pp.player_id AND pl.user_id=p.user_id
+		WHERE p.user_id=?
+		GROUP BY CASE WHEN pp.player_id IS NOT NULL THEN 'p:' || pp.player_id ELSE 'n:' || lower(trim(pp.name)) END
+		ORDER BY wins DESC, plays DESC, name COLLATE NOCASE LIMIT 12`, userID)
 	if err != nil {
 		return s, err
 	}
@@ -614,7 +645,7 @@ func (r *Repo) UpsertImportedTx(ctx context.Context, tx *sql.Tx, userID string, 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM play_players WHERE play_id=?`, existing); err != nil {
 			return false, err
 		}
-		if err := insertPlayers(ctx, tx, existing, p.Players); err != nil {
+		if err := r.insertPlayers(ctx, tx, userID, existing, p.Players); err != nil {
 			return false, err
 		}
 		return false, nil
@@ -624,7 +655,7 @@ func (r *Repo) UpsertImportedTx(ctx context.Context, tx *sql.Tx, userID string, 
 			VALUES(?,?,?,?,?,?,?,?,'bgg',?,?,?)`, p.ID, userID, p.GameID, p.PlayedAt, p.Location, nullableInt(p.Duration), p.Quantity, p.Notes, *p.BGGPlayID, now, now); err != nil {
 			return false, err
 		}
-		if err := insertPlayers(ctx, tx, p.ID, p.Players); err != nil {
+		if err := r.insertPlayers(ctx, tx, userID, p.ID, p.Players); err != nil {
 			return false, err
 		}
 		return true, nil

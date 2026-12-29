@@ -26,6 +26,9 @@
       "name": "Plays"
     },
     {
+      "name": "Players"
+    },
+    {
       "name": "Loans"
     },
     {
@@ -154,6 +157,219 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Players"
+        ],
+        "summary": "List canonical players",
+        "description": "Players with play aggregates ordered by most recent play, then play frequency, then name. q filters case-insensitively against names and aliases. limit defaults to 50 and numeric values are clamped to 1-200.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive name or alias filter."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "Maximum players to return; clamped to 1-200."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Players",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "players"
+                  ],
+                  "properties": {
+                    "players": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlayerSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/players/suggest": {
+      "get": {
+        "tags": [
+          "Players"
+        ],
+        "summary": "Suggest players for autocomplete",
+        "description": "Lightweight autocomplete from the authenticated user's own history, ordered by most recent play, then play frequency, then name. limit is clamped to 10 and defaults to 10; no history returns an empty players array.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive name or alias filter."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 10
+            },
+            "description": "Maximum suggestions; clamped to 10."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggested players",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "players"
+                  ],
+                  "properties": {
+                    "players": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PlayerSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/players/merge": {
+      "post": {
+        "tags": [
+          "Players"
+        ],
+        "summary": "Merge two players",
+        "description": "Folds source_id into target_id in one transaction: play links move to the target, aliases are moved, the source player is removed and its recorded play names remain unchanged. Another user's player is 404. Invalid or self merges are 400; merging players already linked on the same play is 409.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerMergeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Players merged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerMergeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Both players are already linked on the same play",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/players/{id}": {
+      "get": {
+        "tags": [
+          "Players"
+        ],
+        "summary": "Get a player profile",
+        "description": "Per-player statistics view. Another user's player and unknown ids return 404, never 403.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PlayerID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Player profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "player"
+                  ],
+                  "properties": {
+                    "player": {
+                      "$ref": "#/components/schemas/PlayerProfile"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -1368,6 +1584,15 @@
         "schema": {
           "type": "integer"
         }
+      },
+      "PlayerID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "responses": {
@@ -1393,6 +1618,26 @@
       },
       "Validation": {
         "description": "The request could not be validated",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Malformed request or pagination",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Missing required scope or forbidden",
         "content": {
           "application/json": {
             "schema": {
@@ -1741,8 +1986,14 @@
           },
           "is_first_play": {
             "type": "boolean"
+          },
+          "player_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Canonical player id when the name resolved to a linked player; omitted when unlinked."
           }
-        }
+        },
+        "description": "A player entry on a play. Names stay as recorded; player_id links to the canonical player when resolved."
       },
       "PlayInput": {
         "type": "object",
@@ -2043,6 +2294,243 @@
                 }
               }
             }
+          }
+        }
+      },
+      "PlayerSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "plays",
+          "wins",
+          "last_played_at",
+          "aliases"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plays": {
+            "type": "integer"
+          },
+          "wins": {
+            "type": "integer"
+          },
+          "last_played_at": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "FirstPlay": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Number of plays where this player was marked is_first_play."
+      },
+      "GameStat": {
+        "type": "object",
+        "required": [
+          "game_id",
+          "game_name",
+          "plays",
+          "wins",
+          "win_rate"
+        ],
+        "properties": {
+          "game_id": {
+            "type": "integer"
+          },
+          "game_name": {
+            "type": "string"
+          },
+          "plays": {
+            "type": "integer"
+          },
+          "wins": {
+            "type": "integer"
+          },
+          "win_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      },
+      "HeadToHead": {
+        "type": "object",
+        "required": [
+          "player_id",
+          "name",
+          "shared_plays",
+          "wins",
+          "opponent_wins"
+        ],
+        "properties": {
+          "player_id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared_plays": {
+            "type": "integer"
+          },
+          "wins": {
+            "type": "integer"
+          },
+          "opponent_wins": {
+            "type": "integer"
+          }
+        }
+      },
+      "RecentPlay": {
+        "type": "object",
+        "required": [
+          "play_id",
+          "game_id",
+          "game_name",
+          "name",
+          "played_at",
+          "won"
+        ],
+        "properties": {
+          "play_id": {
+            "type": "string"
+          },
+          "game_id": {
+            "type": "integer"
+          },
+          "game_name": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The recorded play_players spelling."
+          },
+          "played_at": {
+            "type": "string"
+          },
+          "won": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PlayerProfile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "aliases",
+          "total_plays",
+          "wins",
+          "win_rate",
+          "show_rates",
+          "first_plays",
+          "last_played_at",
+          "per_game",
+          "head_to_head",
+          "recent_plays"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "total_plays": {
+            "type": "integer"
+          },
+          "wins": {
+            "type": "integer"
+          },
+          "win_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "show_rates": {
+            "type": "boolean",
+            "description": "False below three plays so rate-based sections can be omitted."
+          },
+          "first_plays": {
+            "$ref": "#/components/schemas/FirstPlay"
+          },
+          "last_played_at": {
+            "type": "string"
+          },
+          "preferred_weight": {
+            "type": "string"
+          },
+          "per_game": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GameStat"
+            }
+          },
+          "head_to_head": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeadToHead"
+            }
+          },
+          "recent_plays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentPlay"
+            }
+          }
+        }
+      },
+      "PlayerMergeRequest": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "target_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "target_id": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "PlayerMergeResponse": {
+        "type": "object",
+        "required": [
+          "merged",
+          "source_id",
+          "target_id"
+        ],
+        "properties": {
+          "merged": {
+            "type": "boolean",
+            "const": true
+          },
+          "source_id": {
+            "type": "integer"
+          },
+          "target_id": {
+            "type": "integer"
           }
         }
       }

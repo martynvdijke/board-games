@@ -367,4 +367,197 @@ void main() {
       ),
     );
   });
+
+  test('players sends encoded query and limit and parses summaries', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://shelf.example.com',
+      token: 'bg_test',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'players': [
+              {
+                'id': 7,
+                'name': 'Thomas',
+                'plays': 12,
+                'wins': 5,
+                'last_played_at': '2026-10-20',
+                'aliases': ['Thomas', 'Tom'],
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final players = await client.players(query: ' Tom & Co ', limit: 6);
+
+    expect(captured.method, 'GET');
+    expect(captured.url.path, '/api/v1/players');
+    expect(captured.url.queryParameters['q'], 'Tom & Co');
+    expect(captured.url.queryParameters['limit'], '6');
+    expect(captured.headers['Authorization'], 'Bearer bg_test');
+    expect(players, hasLength(1));
+    expect(players.single.id, 7);
+    expect(players.single.name, 'Thomas');
+    expect(players.single.plays, 12);
+    expect(players.single.wins, 5);
+    expect(players.single.lastPlayedAt, '2026-10-20');
+    expect(players.single.aliases, ['Thomas', 'Tom']);
+    expect(players.single.otherAliases, ['Tom']);
+  });
+
+  test('players omits an empty query and accepts an empty history', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://shelf.example.com',
+      token: 'bg_test',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({'players': []}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final players = await client.players(query: '   ');
+
+    expect(captured.url.queryParameters.containsKey('q'), isFalse);
+    expect(captured.url.queryParameters['limit'], '10');
+    expect(players, isEmpty);
+  });
+
+  test('player fetches and parses a full profile', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://shelf.example.com',
+      token: 'bg_test',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'player': {
+              'id': 7,
+              'name': 'Thomas',
+              'aliases': ['Tom', 'Thomas'],
+              'total_plays': 6,
+              'wins': 4,
+              'win_rate': 0.6667,
+              'show_rates': true,
+              'first_plays': 2,
+              'last_played_at': '2026-10-20',
+              'preferred_weight': 'Medium',
+              'per_game': [
+                {
+                  'game_id': 3,
+                  'game_name': 'Wingspan',
+                  'plays': 4,
+                  'wins': 3,
+                  'win_rate': 0.75,
+                },
+              ],
+              'head_to_head': [
+                {
+                  'player_id': 9,
+                  'name': 'Sam',
+                  'shared_plays': 3,
+                  'wins': 2,
+                  'opponent_wins': 1,
+                },
+              ],
+              'recent_plays': [
+                {
+                  'play_id': 'p1',
+                  'game_id': 3,
+                  'game_name': 'Wingspan',
+                  'name': 'Tom',
+                  'played_at': '2026-10-20',
+                  'won': true,
+                },
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    final profile = await client.player(7);
+
+    expect(captured.method, 'GET');
+    expect(captured.url.path, '/api/v1/players/7');
+    expect(captured.headers['Authorization'], 'Bearer bg_test');
+    expect(profile.id, 7);
+    expect(profile.name, 'Thomas');
+    expect(profile.aliases, ['Tom', 'Thomas']);
+    expect(profile.otherAliases, ['Tom']);
+    expect(profile.totalPlays, 6);
+    expect(profile.wins, 4);
+    expect(profile.winRate, closeTo(0.6667, 0.0001));
+    expect(profile.showRates, isTrue);
+    expect(profile.firstPlays, 2);
+    expect(profile.lastPlayedAt, '2026-10-20');
+    expect(profile.preferredWeight, 'Medium');
+    expect(profile.perGame.single.gameName, 'Wingspan');
+    expect(profile.perGame.single.winRate, 0.75);
+    expect(profile.headToHead.single.name, 'Sam');
+    expect(profile.headToHead.single.sharedPlays, 3);
+    expect(profile.recentPlays.single.playId, 'p1');
+    expect(profile.recentPlays.single.name, 'Tom');
+    expect(profile.recentPlays.single.won, isTrue);
+  });
+
+  test('player maps missing and cross-user ids to an ApiException', () async {
+    final client = ApiClient(
+      serverUrl: 'https://shelf.example.com',
+      token: 'bg_test',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': {'code': 'not_found', 'message': 'Player not found.'},
+          }),
+          404,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+
+    await expectLater(
+      client.player(404),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'statusCode', 404)
+            .having((e) => e.code, 'code', 'not_found'),
+      ),
+    );
+  });
+
+  test('mergePlayers posts snake_case source and target ids', () async {
+    late http.Request captured;
+    final client = ApiClient(
+      serverUrl: 'https://shelf.example.com',
+      token: 'bg_test',
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({'merged': true, 'source_id': 2, 'target_id': 1}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await client.mergePlayers(sourceId: 2, targetId: 1);
+
+    expect(captured.method, 'POST');
+    expect(captured.url.path, '/api/v1/players/merge');
+    expect(jsonDecode(captured.body), {'source_id': 2, 'target_id': 1});
+  });
 }

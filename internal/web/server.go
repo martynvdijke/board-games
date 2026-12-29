@@ -18,6 +18,7 @@ import (
 	"boardgames/internal/collection"
 	"boardgames/internal/config"
 	"boardgames/internal/loans"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 	"boardgames/internal/push"
 	"boardgames/internal/ratelimit"
@@ -33,6 +34,7 @@ type Handler struct {
 	Games          *collection.Repo
 	Plays          *plays.Repo
 	Loans          *loans.Repo
+	Players        *players.Repo
 	Sync           *collection.SyncService
 	TRMNL          *trmnl.Service
 	Images         *trmnl.ImageService
@@ -161,7 +163,7 @@ type PlayFormData struct {
 	Play           *plays.Play
 	Attempt        playAttempt
 	Games          []plays.GameOption
-	KnownPlayers   []string
+	KnownPlayers   []players.Player
 	Today          string
 	Editing        bool
 	SelectedGameID int64
@@ -270,6 +272,10 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /plays/{id}", h.requireUser(h.updatePlay))
 	mux.HandleFunc("POST /plays/{id}/delete", h.requireUser(h.deletePlay))
 	mux.HandleFunc("GET /stats", h.requireUser(h.statsPage))
+	mux.HandleFunc("GET /players", h.requireUser(h.playersPage))
+	mux.HandleFunc("GET /players/suggest", h.suggestPlayers)
+	mux.HandleFunc("GET /players/{id}", h.requireUser(h.playerProfile))
+	mux.HandleFunc("POST /players/merge", h.requireUser(h.mergePlayers))
 	mux.HandleFunc("GET /year/{year}", h.requireUser(h.yearRecap))
 	mux.HandleFunc("GET /pipeline", h.requireUser(h.pipeline))
 	mux.HandleFunc("GET /loans", h.requireUser(h.loansPage))

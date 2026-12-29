@@ -136,6 +136,19 @@ func TestSyncImportsAndIsIdempotent(t *testing.T) {
 	if playCount != 2 {
 		t.Fatalf("expected 2 imported plays after re-sync, got %d", playCount)
 	}
+	var totalRows, linkedRows, playerCount int
+	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM play_players pp JOIN plays p ON p.id=pp.play_id WHERE p.user_id=? AND p.origin='bgg'`, userID).Scan(&totalRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM play_players pp JOIN plays p ON p.id=pp.play_id WHERE p.user_id=? AND p.origin='bgg' AND pp.player_id IS NOT NULL`, userID).Scan(&linkedRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DB.QueryRow(`SELECT COUNT(*) FROM players WHERE user_id=?`, userID).Scan(&playerCount); err != nil {
+		t.Fatal(err)
+	}
+	if totalRows == 0 || linkedRows != totalRows || playerCount != 2 {
+		t.Fatalf("BGG sync did not resolve players: rows=%d linked=%d players=%d", totalRows, linkedRows, playerCount)
+	}
 }
 
 func TestSearchAndIsolation(t *testing.T) {

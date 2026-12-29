@@ -330,6 +330,67 @@ class ApiClient {
     await _send('DELETE', '/plays/$id', route: '/plays/{id}');
   }
 
+  /// Suggestions and player browser list, ordered by recency then frequency.
+  /// The server clamps the limit to ten.
+  Future<List<PlayerSummary>> players({
+    String query = '',
+    int limit = 10,
+  }) async {
+    final params = <String, String>{
+      'limit': '$limit',
+      if (query.trim().isNotEmpty) 'q': query.trim(),
+    };
+    final data = await _send(
+      'GET',
+      '/players',
+      query: params,
+      route: '/players',
+    );
+    final raw = _playersJson(data);
+    return raw.map(PlayerSummary.fromJson).toList();
+  }
+
+  /// One player's statistics profile. Missing and cross-user ids answer 404.
+  Future<PlayerProfile> player(int id) async {
+    final data = await _send('GET', '/players/$id', route: '/players/{id}');
+    return PlayerProfile.fromJson(_profileJson(data));
+  }
+
+  static Map<String, dynamic> _profileJson(Map<String, dynamic> data) {
+    if (data['player'] is Map) return lowerKeys(data['player']);
+    final nested = data['data'];
+    if (nested is Map) {
+      final map = lowerKeys(nested);
+      if (map['player'] is Map) return lowerKeys(map['player']);
+      return map;
+    }
+    return const {};
+  }
+
+  /// Folds a duplicate player into another. Merge is always explicit.
+  Future<void> mergePlayers({
+    required int sourceId,
+    required int targetId,
+  }) async {
+    await _send(
+      'POST',
+      '/players/merge',
+      body: {'source_id': sourceId, 'target_id': targetId},
+      route: '/players/merge',
+    );
+  }
+
+  static List<Map<String, dynamic>> _playersJson(Map<String, dynamic> data) {
+    if (data['players'] is List) return asList(data['players']);
+    final nested = data['data'];
+    if (nested is List) return asList(nested);
+    if (nested is Map) {
+      final map = lowerKeys(nested);
+      if (map['players'] is List) return asList(map['players']);
+    }
+    return const [];
+  }
+
   Future<void> deleteAccount() async {
     await _send('DELETE', '/me', route: '/me');
   }

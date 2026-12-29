@@ -358,15 +358,16 @@ func surprise(ctx context.Context, database *sql.DB, userID string, firsts []fir
 // because a win with nobody to beat says nothing about a rivalry.
 func nemesis(ctx context.Context, database *sql.DB, userID, start, end string) (*Nemesis, error) {
 	var n Nemesis
-	err := database.QueryRowContext(ctx, `SELECT MIN(pp.name) AS name,
+	err := database.QueryRowContext(ctx, `SELECT COALESCE(MAX(pl.name), MIN(pp.name)) AS name,
 			COUNT(DISTINCT p.id) AS meetings,
 			SUM(CASE WHEN pp.is_winner=1 AND EXISTS (
 				SELECT 1 FROM play_players l WHERE l.play_id=p.id AND l.is_winner=0
 			) THEN 1 ELSE 0 END) AS wins
 		FROM play_players pp
 		JOIN plays p ON p.id=pp.play_id
+		LEFT JOIN players pl ON pl.id=pp.player_id AND pl.user_id=p.user_id
 		WHERE p.user_id=? AND p.played_at>=? AND p.played_at<?
-		GROUP BY lower(pp.name)
+		GROUP BY CASE WHEN pp.player_id IS NOT NULL THEN 'p:' || pp.player_id ELSE 'n:' || lower(trim(pp.name)) END
 		HAVING wins>0
 		ORDER BY wins DESC, meetings DESC, name COLLATE NOCASE ASC
 		LIMIT 1`, userID, start, end).

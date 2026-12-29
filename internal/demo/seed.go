@@ -10,6 +10,7 @@ import (
 	"boardgames/internal/bgg"
 	"boardgames/internal/collection"
 	"boardgames/internal/db"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 )
 
@@ -177,6 +178,7 @@ func (s *Service) seed(ctx context.Context, userID string) error {
 		{230802, 23, 35, "First outing for the new tile bag.", "64", "58", true},
 	}
 	repo := plays.NewRepo(s.DB)
+	repo.SetPlayerResolver(players.NewRepo(s.DB))
 	now := time.Now().UTC()
 	for i, spec := range playSpecs {
 		gameID, ok := gameIDs[spec.bggID]

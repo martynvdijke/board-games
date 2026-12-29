@@ -87,11 +87,11 @@
 
 <div class="stats-columns">
   <section class="panel" aria-labelledby="people-title">
-    <div class="panel-head"><h2 id="people-title" class="section-title">The regulars</h2></div>
+    <div class="panel-head"><h2 id="people-title" class="section-title">The regulars</h2><a class="text-link text-link--small" href="/players">All players</a></div>
     {{if $s.Leaderboard}}
     <table class="leaderboard">
       <thead><tr><th>Player</th><th>Plays</th><th>Wins</th></tr></thead>
-      <tbody>{{range $s.Leaderboard}}<tr><td>{{.Name}}</td><td>{{.Plays}}</td><td>{{.Wins}}</td></tr>{{end}}</tbody>
+      <tbody>{{range $s.Leaderboard}}<tr><td><a class="leaderboard-player" href="/players?q={{urlquery .Name}}">{{.Name}}</a></td><td>{{.Plays}}</td><td>{{.Wins}}</td></tr>{{end}}</tbody>
     </table>
     {{else}}<p class="panel-empty">Add players to your plays to see who keeps winning.</p>{{end}}
   </section>

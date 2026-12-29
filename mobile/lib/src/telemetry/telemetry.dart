@@ -42,9 +42,12 @@ const Map<String, Set<String>> umamiEventAllowlist = {
 const Set<String> _screens = {
   'shelf',
   'game',
+  'game_detail',
   'plays',
   'play_form',
   'stats',
+  'players',
+  'player_profile',
   'settings',
   'onboarding',
 };
@@ -118,10 +121,7 @@ class OtelSettings {
         (json['enabled'] == null &&
             json['otel_enabled'] == null &&
             endpoint.isNotEmpty);
-    final traces = _asBool(
-      json['traces_enabled'],
-      fallback: enabled,
-    );
+    final traces = _asBool(json['traces_enabled'], fallback: enabled);
     final usable = enabled && endpoint.isNotEmpty;
     return OtelSettings(
       endpoint: endpoint,

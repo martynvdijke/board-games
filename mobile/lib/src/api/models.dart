@@ -400,12 +400,17 @@ class PlayPlayer {
     required this.score,
     required this.isWinner,
     required this.isFirstPlay,
+    this.playerId,
   });
 
   final String name;
   final String score;
   final bool isWinner;
   final bool isFirstPlay;
+
+  /// Canonical player link when the server resolved this name. Older servers
+  /// omit it, so it stays optional. It is never sent back in play writes.
+  final int? playerId;
 
   Map<String, dynamic> toJson() => {
     'name': name,
@@ -416,11 +421,15 @@ class PlayPlayer {
 
   factory PlayPlayer.fromJson(Map<String, dynamic> json) {
     final map = lowerKeys(json);
+    final rawPlayerId = map['player_id'];
     return PlayPlayer(
       name: stringOf(map, 'name'),
       score: stringOf(map, 'score'),
       isWinner: boolOf(map, 'is_winner'),
       isFirstPlay: boolOf(map, 'is_first_play'),
+      playerId: rawPlayerId is num
+          ? rawPlayerId.toInt()
+          : int.tryParse(rawPlayerId?.toString() ?? ''),
     );
   }
 }
@@ -715,6 +724,280 @@ class SyncRun {
       error: stringOf(map, 'error'),
       startedAt: stringOf(map, 'started_at'),
       finishedAt: stringOf(map, 'finished_at'),
+    );
+  }
+}
+
+class PlayerSummary {
+  const PlayerSummary({
+    required this.id,
+    required this.name,
+    required this.plays,
+    required this.wins,
+    required this.lastPlayedAt,
+    required this.aliases,
+  });
+
+  final int id;
+  final String name;
+  final int plays;
+  final int wins;
+  final String lastPlayedAt;
+  final List<String> aliases;
+
+  String get playsLabel => plays == 1 ? '1 play' : '$plays plays';
+
+  String get winsLabel => wins == 1 ? '1 win' : '$wins wins';
+
+  /// Aliases that differ from the canonical display name, so the UI does not
+  /// repeat a player's own name as an alias.
+  List<String> get otherAliases {
+    final canonical = name.trim().toLowerCase();
+    return aliases
+        .where(
+          (alias) =>
+              alias.trim().isNotEmpty &&
+              alias.trim().toLowerCase() != canonical,
+        )
+        .toList();
+  }
+
+  factory PlayerSummary.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return PlayerSummary(
+      id: intOf(map, 'id'),
+      name: stringOf(map, 'name'),
+      plays: intOf(map, 'plays'),
+      wins: intOf(map, 'wins'),
+      lastPlayedAt: stringOf(map, 'last_played_at'),
+      aliases: _strings(map['aliases']),
+    );
+  }
+}
+
+class FirstPlay {
+  const FirstPlay({
+    required this.gameId,
+    required this.gameName,
+    required this.playedAt,
+  });
+
+  final int gameId;
+  final String gameName;
+  final String playedAt;
+
+  factory FirstPlay.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return FirstPlay(
+      gameId: intOf(map, 'game_id'),
+      gameName: stringOf(map, 'game_name'),
+      playedAt: stringOf(map, 'played_at'),
+    );
+  }
+}
+
+class GameStat {
+  const GameStat({
+    required this.gameId,
+    required this.gameName,
+    required this.plays,
+    required this.wins,
+    required this.winRate,
+  });
+
+  final int gameId;
+  final String gameName;
+  final int plays;
+  final int wins;
+
+  /// Wins / plays, 0..1.
+  final double winRate;
+
+  String get playsLabel => plays == 1 ? '1 play' : '$plays plays';
+
+  String get winsLabel => wins == 1 ? '1 win' : '$wins wins';
+
+  factory GameStat.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return GameStat(
+      gameId: intOf(map, 'game_id'),
+      gameName: stringOf(map, 'game_name'),
+      plays: intOf(map, 'plays'),
+      wins: intOf(map, 'wins'),
+      winRate: doubleOf(map, 'win_rate'),
+    );
+  }
+}
+
+class HeadToHead {
+  const HeadToHead({
+    required this.playerId,
+    required this.name,
+    required this.sharedPlays,
+    required this.wins,
+    required this.opponentWins,
+  });
+
+  final int playerId;
+  final String name;
+  final int sharedPlays;
+  final int wins;
+  final int opponentWins;
+
+  String get sharedPlaysLabel =>
+      sharedPlays == 1 ? '1 shared play' : '$sharedPlays shared plays';
+
+  factory HeadToHead.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return HeadToHead(
+      playerId: intOf(map, 'player_id'),
+      name: stringOf(map, 'name'),
+      sharedPlays: intOf(map, 'shared_plays'),
+      wins: intOf(map, 'wins'),
+      opponentWins: intOf(map, 'opponent_wins'),
+    );
+  }
+}
+
+class RecentPlay {
+  const RecentPlay({
+    required this.playId,
+    required this.gameId,
+    required this.gameName,
+    required this.name,
+    required this.playedAt,
+    required this.won,
+  });
+
+  final String playId;
+  final int gameId;
+  final String gameName;
+
+  /// The recorded player spelling on that play, not the canonical name.
+  final String name;
+  final String playedAt;
+  final bool won;
+
+  String get whenLabel {
+    final date = DateTime.tryParse(playedAt);
+    if (date == null) return playedAt;
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
+
+  factory RecentPlay.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    return RecentPlay(
+      playId: stringOf(map, 'play_id'),
+      gameId: intOf(map, 'game_id'),
+      gameName: stringOf(map, 'game_name'),
+      name: stringOf(map, 'name'),
+      playedAt: stringOf(map, 'played_at'),
+      won: boolOf(map, 'won'),
+    );
+  }
+}
+
+class PlayerProfile {
+  const PlayerProfile({
+    required this.id,
+    required this.name,
+    required this.aliases,
+    required this.totalPlays,
+    required this.wins,
+    required this.winRate,
+    required this.showRates,
+    required this.firstPlays,
+    required this.lastPlayedAt,
+    required this.preferredWeight,
+    required this.perGame,
+    required this.headToHead,
+    required this.recentPlays,
+    this.firstPlayEntries = const [],
+  });
+
+  final int id;
+  final String name;
+  final List<String> aliases;
+  final int totalPlays;
+  final int wins;
+
+  /// Wins / total plays, 0..1.
+  final double winRate;
+
+  /// False below three plays; callers omit rate-based sections then.
+  final bool showRates;
+  final int firstPlays;
+  final String lastPlayedAt;
+  final String preferredWeight;
+  final List<GameStat> perGame;
+  final List<HeadToHead> headToHead;
+  final List<RecentPlay> recentPlays;
+
+  /// Present only if a server sends `first_plays` as a list; the current API
+  /// sends a count in [firstPlays].
+  final List<FirstPlay> firstPlayEntries;
+
+  String get playsLabel => totalPlays == 1 ? '1 play' : '$totalPlays plays';
+
+  String get winsLabel => wins == 1 ? '1 win' : '$wins wins';
+
+  String get firstPlaysLabel =>
+      firstPlays == 1 ? '1 first play' : '$firstPlays first plays';
+
+  List<String> get otherAliases {
+    final canonical = name.trim().toLowerCase();
+    return aliases
+        .where(
+          (alias) =>
+              alias.trim().isNotEmpty &&
+              alias.trim().toLowerCase() != canonical,
+        )
+        .toList();
+  }
+
+  factory PlayerProfile.fromJson(Map<String, dynamic> json) {
+    final map = lowerKeys(json);
+    final rawFirst = map['first_plays'];
+    final firstPlayEntries = rawFirst is List
+        ? asList(rawFirst).map(FirstPlay.fromJson).toList()
+        : const <FirstPlay>[];
+    final totalPlays = intOf(map, 'total_plays');
+    final firstPlays = rawFirst is List
+        ? firstPlayEntries.length
+        : intOf(map, 'first_plays');
+    return PlayerProfile(
+      id: intOf(map, 'id'),
+      name: stringOf(map, 'name'),
+      aliases: _strings(map['aliases']),
+      totalPlays: totalPlays,
+      wins: intOf(map, 'wins'),
+      winRate: doubleOf(map, 'win_rate'),
+      showRates: map.containsKey('show_rates')
+          ? boolOf(map, 'show_rates')
+          : totalPlays >= 3,
+      firstPlays: firstPlays,
+      lastPlayedAt: stringOf(map, 'last_played_at'),
+      preferredWeight: stringOf(map, 'preferred_weight'),
+      perGame: asList(map['per_game']).map(GameStat.fromJson).toList(),
+      headToHead: asList(map['head_to_head']).map(HeadToHead.fromJson).toList(),
+      recentPlays: asList(map['recent_plays'])
+          .map(RecentPlay.fromJson)
+          .toList(),
+      firstPlayEntries: firstPlayEntries,
     );
   }
 }

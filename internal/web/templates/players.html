@@ -1,0 +1,93 @@
+{{define "content"}}
+{{$d := .Data}}
+<section class="page-head">
+  <div>
+    <p class="eyebrow">The people at your table</p>
+    <h1 class="display display--compact">Players<span class="display-dot">.</span></h1>
+    <p class="lede">{{if $d.AllEmpty}}Player names are saved automatically when you log a play, so they are easy to pick again next time.{{else}}{{if $d.Query}}{{len $d.Players}} of {{$d.Total}} saved {{if eq $d.Total 1}}player{{else}}players{{end}} match “{{$d.Query}}”.{{else}}{{$d.Total}} saved {{if eq $d.Total 1}}player{{else}}players{{end}}, ordered by most recent play.{{end}}{{end}}</p>
+  </div>
+  {{if not $d.AllEmpty}}<a class="button button--primary" href="/plays/new"><svg><use href="#i-plus"/></svg> Log a play</a>{{end}}
+</section>
+
+{{if $d.AllEmpty}}
+<div class="empty-state">
+  <div class="empty-mark" aria-hidden="true"><svg><use href="#i-users"/></svg></div>
+  <h3>No players yet</h3>
+  <p>Names are saved automatically when you log a play. Once someone has joined a game at your table, they show up here so you can pick them again without retyping.</p>
+  <a class="button button--primary" href="/plays/new">Log a play</a>
+</div>
+{{else}}
+<form class="timeline-filters player-search" method="get" action="/players" role="search">
+  <label class="search-field">
+    <svg aria-hidden="true"><use href="#i-search"/></svg>
+    <span class="sr-only">Search players</span>
+    <input type="search" name="q" value="{{$d.Query}}" placeholder="Search players or aliases…">
+  </label>
+  <button class="button button--ghost button--small" type="submit">Search</button>
+  {{if $d.Query}}<a class="text-link text-link--small" href="/players">Clear</a>{{end}}
+</form>
+
+{{if $d.Players}}
+<section class="panel players-panel" aria-labelledby="players-title">
+  <div class="panel-head">
+    <h2 id="players-title" class="section-title">{{if $d.Query}}Matching players{{else}}Saved players{{end}}</h2>
+    <span class="panel-note">{{len $d.Players}} {{if eq (len $d.Players) 1}}player{{else}}players{{end}}</span>
+  </div>
+  <table class="leaderboard players-table">
+    <thead><tr><th scope="col">Player</th><th scope="col">Plays</th><th scope="col">Wins</th><th scope="col">Last played</th></tr></thead>
+    <tbody>
+      {{range $d.Players}}
+      <tr>
+        <td>
+          <a class="player-link" href="/players/{{.ID}}">
+            <span class="player-avatar" aria-hidden="true">{{initials .Name}}</span>
+            <span class="player-link-text">
+              <span class="player-link-name">{{.Name}}</span>
+              {{if gt (len .Aliases) 1}}<small class="player-aliases">Recorded as {{join .Aliases ", "}}</small>{{end}}
+            </span>
+          </a>
+        </td>
+        <td>{{.Plays}}</td>
+        <td>{{.Wins}}</td>
+        <td>{{if .LastPlayedAt}}{{dateShort .LastPlayedAt}}{{else}}—{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+{{else}}
+<div class="empty-state">
+  <div class="empty-mark" aria-hidden="true"><svg><use href="#i-search"/></svg></div>
+  <h3>No match</h3>
+  <p>No saved player or alias matches “{{$d.Query}}”.</p>
+  <a class="button button--ghost" href="/players">Clear search</a>
+</div>
+{{end}}
+
+{{if $d.Duplicates}}
+<section class="panel duplicates-panel" aria-labelledby="duplicates-title">
+  <div class="panel-head">
+    <h2 id="duplicates-title" class="section-title">Possible duplicates</h2>
+    <span class="panel-note">{{len $d.Duplicates}} {{if eq (len $d.Duplicates) 1}}pair{{else}}pairs{{end}}</span>
+  </div>
+  <p class="panel-lead">These names look alike or share play dates. Merging moves every play from one player to the other and keeps both spellings searchable. It cannot be undone here.</p>
+  <ul class="duplicate-list">
+    {{range $d.Duplicates}}
+    <li class="duplicate-row">
+      <div class="duplicate-copy">
+        <p class="duplicate-pair"><strong>{{.SourceName}}</strong> <span class="duplicate-into">into</span> <strong>{{.TargetName}}</strong></p>
+        <p class="duplicate-reason">{{.Reason}}{{if .SharedDates}} · {{.SharedDates}} shared {{if eq .SharedDates 1}}date{{else}}dates{{end}}{{end}}</p>
+      </div>
+      <form method="post" action="/players/merge" class="duplicate-form" data-confirm="Merge {{.SourceName}} into {{.TargetName}}? Every play moves to {{.TargetName}} and this cannot be undone here.">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <input type="hidden" name="source_id" value="{{.SourceID}}">
+        <input type="hidden" name="target_id" value="{{.TargetID}}">
+        <button class="button button--ghost button--small" type="submit">Merge {{.SourceName}} into {{.TargetName}}</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+{{end}}

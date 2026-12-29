@@ -1,0 +1,158 @@
+{{define "content"}}
+{{$d := .Data}}{{$p := $d.Profile}}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  <a href="/players">Players</a><svg><use href="#i-chevron"/></svg><span>{{$p.Name}}</span>
+</nav>
+
+<section class="page-head player-profile-head">
+  <div>
+    <p class="eyebrow">Player profile</p>
+    <h1 class="display display--compact">{{$p.Name}}<span class="display-dot">.</span></h1>
+    <p class="lede">{{if $p.LastPlayedAt}}Last played {{dateLong $p.LastPlayedAt}}.{{else}}No plays logged yet.{{end}}</p>
+    {{if $p.Aliases}}
+    <div class="alias-row" aria-label="Recorded spellings">
+      <span class="alias-label">Recorded as</span>
+      <span class="alias-list">{{range $i, $a := $p.Aliases}}{{if $i}}<span class="alias-sep" aria-hidden="true">·</span>{{end}}<span class="alias-chip">{{$a}}</span>{{end}}</span>
+    </div>
+    {{end}}
+  </div>
+  <div class="player-profile-actions">
+    <a class="button button--ghost" href="/players">All players</a>
+    <a class="button button--primary" href="/plays/new"><svg><use href="#i-plus"/></svg> Log a play</a>
+  </div>
+</section>
+
+<section class="stat-cards stat-cards--profile" aria-label="Player totals">
+  <div class="stat-card"><span class="stat-label">Plays</span><span class="stat-big">{{$p.TotalPlays}}</span><span class="stat-foot">sessions attended</span></div>
+  <div class="stat-card"><span class="stat-label">Wins</span><span class="stat-big">{{$p.Wins}}</span><span class="stat-foot">wins recorded</span></div>
+  {{if $p.ShowRates}}<div class="stat-card"><span class="stat-label">Win rate</span><span class="stat-big">{{pct $p.Wins $p.TotalPlays}}%</span><span class="stat-foot">across {{$p.TotalPlays}} plays</span></div>{{end}}
+  <div class="stat-card"><span class="stat-label">First plays</span><span class="stat-big">{{$p.FirstPlays}}</span><span class="stat-foot">games they tried for the first time</span></div>
+  <div class="stat-card"><span class="stat-label">Preferred weight</span><span class="stat-big stat-big--text">{{if $p.PreferredWeight}}{{$p.PreferredWeight}}{{else}}—{{end}}</span><span class="stat-foot">most-played weight band</span></div>
+</section>
+
+{{if not $p.ShowRates}}
+<aside class="callout player-rate-note" aria-label="Not enough plays">
+  <svg aria-hidden="true"><use href="#i-clock"/></svg>
+  <p><strong>Not enough plays yet.</strong> Percentages appear after three plays. Counts, first plays and the games played still show below.</p>
+</aside>
+{{end}}
+
+<section class="panel" aria-labelledby="recent-plays-title">
+  <div class="panel-head">
+    <h2 id="recent-plays-title" class="section-title">Recent plays</h2>
+    <span class="panel-note">{{len $p.RecentPlays}} {{if eq (len $p.RecentPlays) 1}}play{{else}}plays{{end}}</span>
+  </div>
+  {{if $p.RecentPlays}}
+  <table class="leaderboard player-table">
+    <thead><tr><th scope="col">Date</th><th scope="col">Game</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+      {{range $p.RecentPlays}}
+      <tr>
+        <td class="nowrap">{{dateShort .PlayedAt}}</td>
+        <td><a class="table-link" href="/games/{{.GameID}}">{{.GameName}}</a>{{if ne .Name $p.Name}} <small class="recorded-name">recorded as “{{.Name}}”</small>{{end}}</td>
+        <td>{{if .Won}}<span class="player-win"><svg aria-hidden="true"><use href="#i-star"/></svg> Won</span>{{else}}<span class="muted">—</span>{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <div class="mini-empty">
+    <p>No plays logged yet.</p>
+    <a class="text-link" href="/plays/new">Log a play <svg aria-hidden="true"><use href="#i-arrow"/></svg></a>
+  </div>
+  {{end}}
+</section>
+
+<div class="detail-columns player-profile-columns">
+  <section class="panel" aria-labelledby="per-game-title">
+    <div class="panel-head">
+      <h2 id="per-game-title" class="section-title">By game</h2>
+      <span class="panel-note">{{len $p.PerGame}} {{if eq (len $p.PerGame) 1}}game{{else}}games{{end}}</span>
+    </div>
+    {{if $p.PerGame}}
+    <table class="leaderboard player-table">
+      <thead><tr><th scope="col">Game</th><th scope="col">Plays</th><th scope="col">Wins</th>{{if $p.ShowRates}}<th scope="col">Win rate</th>{{end}}</tr></thead>
+      <tbody>
+        {{range $p.PerGame}}
+        <tr>
+          <td><a class="table-link" href="/games/{{.GameID}}">{{.GameName}}</a></td>
+          <td>{{.Plays}}</td>
+          <td>{{.Wins}}</td>
+          {{if $p.ShowRates}}<td>{{pct .Wins .Plays}}%</td>{{end}}
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="panel-empty">No games played yet.</p>{{end}}
+  </section>
+
+  <section class="panel" aria-labelledby="head-to-head-title">
+    <div class="panel-head">
+      <h2 id="head-to-head-title" class="section-title">Head-to-head</h2>
+      <span class="panel-note">{{len $p.HeadToHead}} {{if eq (len $p.HeadToHead) 1}}opponent{{else}}opponents{{end}}</span>
+    </div>
+    {{if $p.HeadToHead}}
+    <table class="leaderboard player-table">
+      <thead><tr><th scope="col">Opponent</th><th scope="col">Shared plays</th><th scope="col">Wins</th><th scope="col">Opponent wins</th>{{if $p.ShowRates}}<th scope="col">Win rate</th>{{end}}</tr></thead>
+      <tbody>
+        {{range $p.HeadToHead}}
+        <tr>
+          <td><a class="table-link" href="/players/{{.PlayerID}}">{{.Name}}</a></td>
+          <td>{{.SharedPlays}}</td>
+          <td>{{.Wins}}</td>
+          <td>{{.OpponentWins}}</td>
+          {{if $p.ShowRates}}<td>{{pct .Wins .SharedPlays}}%</td>{{end}}
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}<p class="panel-empty">No shared plays with another saved player yet.</p>{{end}}
+  </section>
+</div>
+
+<section class="panel merge-panel" aria-labelledby="merge-title">
+  <div class="panel-head">
+    <h2 id="merge-title" class="section-title">Merge duplicate</h2>
+    <span class="panel-note">Cannot be undone here</span>
+  </div>
+  <p class="panel-lead">If this player is really the same person as another saved player, merge the two. Every play moves to the other player and both spellings stay searchable as aliases.</p>
+
+  {{if $d.Duplicates}}
+  <ul class="duplicate-list">
+    {{range $d.Duplicates}}
+    <li class="duplicate-row">
+      <div class="duplicate-copy">
+        <p class="duplicate-pair"><strong>{{.SourceName}}</strong> <span class="duplicate-into">into</span> <strong>{{.TargetName}}</strong></p>
+        <p class="duplicate-reason">{{.Reason}}{{if .SharedDates}} · {{.SharedDates}} shared {{if eq .SharedDates 1}}date{{else}}dates{{end}}{{end}}</p>
+      </div>
+      <form method="post" action="/players/merge" class="duplicate-form" data-confirm="Merge {{.SourceName}} into {{.TargetName}}? Every play moves to {{.TargetName}} and this cannot be undone here.">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <input type="hidden" name="source_id" value="{{.SourceID}}">
+        <input type="hidden" name="target_id" value="{{.TargetID}}">
+        <button class="button button--ghost button--small" type="submit">Merge {{.SourceName}} into {{.TargetName}}</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{end}}
+
+  {{if $d.MergeTargets}}
+  <details class="merge-details">
+    <summary class="text-link text-link--small"><svg aria-hidden="true"><use href="#i-users"/></svg><span>Merge {{$p.Name}} into another player</span></summary>
+    <form method="post" action="/players/merge" class="merge-form" data-confirm="Merge {{$p.Name}} into the selected player? Every play moves across and this cannot be undone here.">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <input type="hidden" name="source_id" value="{{$p.ID}}">
+      <label class="field"><span>Merge {{$p.Name}} into</span>
+        <select name="target_id" required>
+          <option value="">Choose a player…</option>
+          {{range $d.MergeTargets}}<option value="{{.ID}}">{{.Name}}{{if .Aliases}} ({{join .Aliases ", "}}){{end}}</option>{{end}}
+        </select>
+      </label>
+      <div class="form-actions"><button class="button button--danger-ghost" type="submit">Merge players</button></div>
+    </form>
+  </details>
+  {{else if not $d.Duplicates}}
+  <p class="panel-empty">No other saved players to merge with yet.</p>
+  {{end}}
+</section>
+{{end}}

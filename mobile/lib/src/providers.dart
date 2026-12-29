@@ -99,6 +99,40 @@ final syncProvider = FutureProvider.autoDispose<SyncRun?>((ref) async {
   return ref.watch(apiClientProvider).sync();
 });
 
+/// Suggestions for the play form. Kept alive per normalized query for the
+/// session after a successful fetch so retyping a name does not hammer the
+/// server; auth changes rebuild the API client and refresh it naturally.
+final playerSuggestionsProvider = FutureProvider.autoDispose
+    .family<List<PlayerSummary>, PlayerSuggestionQuery>((ref, query) async {
+      final client = ref.watch(apiClientProvider);
+      // Hold the cache while the request is in flight; on failure release it
+      // so an error is not kept for the session.
+      final link = ref.keepAlive();
+      try {
+        return await client.players(
+          query: query.normalizedQuery,
+          limit: query.limit,
+        );
+      } catch (_) {
+        link.close();
+        rethrow;
+      }
+    });
+
+/// All saved players (server-clamped to the recent list) for PlayersScreen.
+final playersProvider = FutureProvider.autoDispose
+    .family<List<PlayerSummary>, String>((ref, query) async {
+      return ref
+          .watch(apiClientProvider)
+          .players(query: query.trim(), limit: 50);
+    });
+
+/// One player's profile, including aggregates and rate flags.
+final playerProfileProvider = FutureProvider.autoDispose
+    .family<PlayerProfile, int>((ref, id) async {
+      return ref.watch(apiClientProvider).player(id);
+    });
+
 class GameQuery {
   const GameQuery({
     this.search = '',
@@ -179,4 +213,22 @@ class PlayQuery {
 
   @override
   int get hashCode => Object.hash(gameId, year);
+}
+
+class PlayerSuggestionQuery {
+  const PlayerSuggestionQuery({this.query = '', this.limit = 10});
+
+  final String query;
+  final int limit;
+
+  String get normalizedQuery => query.trim().toLowerCase();
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlayerSuggestionQuery &&
+      other.normalizedQuery == normalizedQuery &&
+      other.limit == limit;
+
+  @override
+  int get hashCode => Object.hash(normalizedQuery, limit);
 }

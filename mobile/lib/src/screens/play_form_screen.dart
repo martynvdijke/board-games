@@ -6,6 +6,7 @@ import '../providers.dart';
 import '../telemetry/telemetry.dart';
 import '../utils.dart';
 import '../widgets/common.dart';
+import '../widgets/player_name_field.dart';
 
 class PlayFormScreen extends ConsumerStatefulWidget {
   const PlayFormScreen({super.key, required this.game, this.play, this.from});
@@ -32,10 +33,12 @@ class _PlayerDraft {
 
   final TextEditingController name;
   final TextEditingController score;
+  final FocusNode nameFocus = FocusNode();
   bool winner;
   bool firstPlay;
 
   void dispose() {
+    nameFocus.dispose();
     name.dispose();
     score.dispose();
   }
@@ -149,6 +152,9 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
       ref.invalidate(gameProvider(widget.game.id));
       ref.invalidate(gamesProvider);
       ref.invalidate(statsProvider);
+      ref.invalidate(playerSuggestionsProvider);
+      ref.invalidate(playersProvider);
+      ref.invalidate(playerProfileProvider);
       if (mounted) {
         Navigator.pop(context, true);
       }
@@ -220,11 +226,7 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  Icon(
-                    Icons.replay,
-                    size: 14,
-                    color: scheme.onSurfaceVariant,
-                  ),
+                  Icon(Icons.replay, size: 14, color: scheme.onSurfaceVariant),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -319,13 +321,10 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
                           ),
                         ),
                         Expanded(
-                          child: TextField(
+                          child: PlayerNameField(
                             controller: _players[i].name,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: const InputDecoration(
-                              hintText: 'Player name',
-                              isDense: true,
-                            ),
+                            focusNode: _players[i].nameFocus,
+                            fieldKey: ValueKey('player-name-$i'),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -387,7 +386,7 @@ class _PlayFormScreenState extends ConsumerState<PlayFormScreen> {
                 ),
               ),
             Text(
-              'Names are enough. Scores and winners are optional.',
+              'Names are enough. Start typing to reuse a saved player, or type a new name.',
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
             ),

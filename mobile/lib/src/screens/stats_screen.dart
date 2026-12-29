@@ -6,6 +6,7 @@ import '../providers.dart';
 import '../telemetry/telemetry.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import 'players_screen.dart';
 
 class StatsScreen extends ConsumerStatefulWidget {
   const StatsScreen({super.key});
@@ -22,6 +23,11 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     super.initState();
     _year = DateTime.now().year;
     Telemetry.instance.screen('stats');
+  }
+
+  void _openPlayers() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PlayersScreen()));
   }
 
   @override
@@ -68,6 +74,8 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                     )
                     .toList(),
               ),
+              const SizedBox(height: 12),
+              _PlayersEntryCard(onTap: _openPlayers),
               const SizedBox(height: 20),
               stats.when(
                 loading: () => const Padding(
@@ -81,6 +89,76 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
                   onRetry: () => ref.invalidate(statsProvider(_year)),
                 ),
                 data: (data) => _StatsBody(stats: data),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayersEntryCard extends StatelessWidget {
+  const _PlayersEntryCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: scheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.people_outline,
+                  color: scheme.primary,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Players',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Browse profiles, win rates and head-to-head.',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.chevron_right,
+                color: scheme.onSurfaceVariant,
+                size: 20,
               ),
             ],
           ),

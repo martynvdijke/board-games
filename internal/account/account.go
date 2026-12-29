@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"boardgames/internal/db"
@@ -395,10 +396,11 @@ func (s *Service) Export(ctx context.Context, userID string) ([]byte, error) {
 	return json.MarshalIndent(out, "", "  ")
 }
 
-// RemovePlayerName removes or anonymises every play_players row matching name.
-// A non-admin may only touch rows belonging to their own plays, so the route
-// cannot be used to reveal or alter another account's play log. It returns the
-// number of rows changed.
+// RemovePlayerName removes or anonymises every play_players row matching name,
+// and cleans the saved player records, aliases and merge audit snapshots that
+// would otherwise keep the removed name visible. A non-admin may only touch
+// data belonging to their own account; an admin may apply the removal across
+// the instance. It returns the number of play_players rows changed.
 func (s *Service) RemovePlayerName(ctx context.Context, actorID string, admin bool, name string, anonymise bool) (int64, error) {
 	actorID = strings.TrimSpace(actorID)
 	name = strings.TrimSpace(name)
@@ -408,23 +410,152 @@ func (s *Service) RemovePlayerName(ctx context.Context, actorID string, admin bo
 	if len(name) > 200 {
 		return 0, fmt.Errorf("%w: player name is too long", ErrInvalid)
 	}
-	scope := ""
-	args := []any{}
-	if !admin {
-		scope = ` AND play_id IN (SELECT id FROM plays WHERE user_id = ?)`
-		args = append(args, actorID)
-	}
-	var res sql.Result
-	var err error
-	if anonymise {
-		args = append([]any{"Removed player", name}, args...)
-		res, err = s.DB.ExecContext(ctx, `UPDATE play_players SET name = ? WHERE name = ? COLLATE NOCASE`+scope, args...)
-	} else {
-		args = append([]any{name}, args...)
-		res, err = s.DB.ExecContext(ctx, `DELETE FROM play_players WHERE name = ? COLLATE NOCASE`+scope, args...)
-	}
+	const removedPlayer = "Removed player"
+	var changed int64
+	err := db.WithTx(ctx, s.DB, func(tx *sql.Tx) error {
+		playScope := ""
+		playArgs := []any{}
+		if !admin {
+			playScope = ` AND play_id IN (SELECT id FROM plays WHERE user_id = ?)`
+			playArgs = append(playArgs, actorID)
+		}
+		var res sql.Result
+		var err error
+		if anonymise {
+			args := append([]any{removedPlayer, name}, playArgs...)
+			res, err = tx.ExecContext(ctx,
+				`UPDATE play_players SET name = ?, player_id = NULL WHERE name = ? COLLATE NOCASE`+playScope, args...)
+		} else {
+			args := append([]any{name}, playArgs...)
+			res, err = tx.ExecContext(ctx,
+				`DELETE FROM play_players WHERE name = ? COLLATE NOCASE`+playScope, args...)
+		}
+		if err != nil {
+			return err
+		}
+		changed, err = res.RowsAffected()
+		if err != nil {
+			return err
+		}
+
+		userScope := ""
+		var userScopeArgs []any
+		if !admin {
+			userScope = ` AND user_id = ?`
+			userScopeArgs = []any{actorID}
+		}
+
+		// Collect every saved player touched through its canonical name or an
+		// alias before the matching aliases are removed.
+		affected := map[int64]bool{}
+		playerSQL := `SELECT id FROM players WHERE name = ? COLLATE NOCASE` + userScope
+		playerArgs := append([]any{name}, userScopeArgs...)
+		rows, err := tx.QueryContext(ctx, playerSQL, playerArgs...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			affected[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		aliasSelectSQL := `SELECT DISTINCT player_id FROM player_aliases WHERE alias = ? COLLATE NOCASE` + userScope
+		aliasSelectArgs := append([]any{name}, userScopeArgs...)
+		rows, err = tx.QueryContext(ctx, aliasSelectSQL, aliasSelectArgs...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			affected[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		aliasDeleteSQL := `DELETE FROM player_aliases WHERE alias = ? COLLATE NOCASE` + userScope
+		if _, err := tx.ExecContext(ctx, aliasDeleteSQL, aliasSelectArgs...); err != nil {
+			return err
+		}
+
+		ids := make([]int64, 0, len(affected))
+		for id := range affected {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		for _, playerID := range ids {
+			var playerName, playerUser string
+			var canonicalMatches int
+			err := tx.QueryRowContext(ctx,
+				`SELECT name, user_id, name = ? COLLATE NOCASE FROM players WHERE id = ?`,
+				name, playerID).Scan(&playerName, &playerUser, &canonicalMatches)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !admin && playerUser != actorID {
+				continue
+			}
+			if canonicalMatches == 0 {
+				continue
+			}
+			var surviving string
+			err = tx.QueryRowContext(ctx,
+				`SELECT alias FROM player_aliases
+				 WHERE player_id = ? AND user_id = ?
+				 ORDER BY alias COLLATE NOCASE ASC, id ASC LIMIT 1`,
+				playerID, playerUser).Scan(&surviving)
+			switch {
+			case err == nil:
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE players SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+					surviving, db.Now(), playerID, playerUser); err != nil {
+					return err
+				}
+			case errors.Is(err, sql.ErrNoRows):
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE play_players SET player_id = NULL WHERE player_id = ?`, playerID); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx,
+					`DELETE FROM players WHERE id = ? AND user_id = ?`, playerID, playerUser); err != nil {
+					return err
+				}
+			default:
+				return err
+			}
+		}
+
+		auditSQL := `UPDATE player_merges
+			SET source_name = CASE WHEN source_name = ? COLLATE NOCASE THEN ? ELSE source_name END,
+			    target_name = CASE WHEN target_name = ? COLLATE NOCASE THEN ? ELSE target_name END
+			WHERE (source_name = ? COLLATE NOCASE OR target_name = ? COLLATE NOCASE)` + userScope
+		auditArgs := []any{name, removedPlayer, name, removedPlayer, name, name}
+		auditArgs = append(auditArgs, userScopeArgs...)
+		if _, err := tx.ExecContext(ctx, auditSQL, auditArgs...); err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	return changed, nil
 }

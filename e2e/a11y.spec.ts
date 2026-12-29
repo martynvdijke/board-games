@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { openGame, signIn } from './helpers';
 
-const pages = ['/', '/plays', '/stats', '/settings', '/trmnl/preview'];
+const pages = ['/', '/plays', '/players', '/stats', '/settings', '/trmnl/preview'];
 
 for (const path of pages) {
   test(`no serious accessibility violations on ${path}`, async ({ page }) => {

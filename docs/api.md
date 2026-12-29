@@ -71,6 +71,10 @@ List endpoints take `limit` (1–100, default 24) and `offset` (≥0):
 | GET | `/me/export` | read | JSON copy of profile, settings, shelf, plays and token metadata |
 | DELETE | `/me` | token or session+CSRF | Delete the account and all owned data; last admin gets `409` |
 | DELETE | `/players?name=&mode=` | write | Remove (`remove`) or replace (`anonymise`) a player name; scoped to own plays unless admin |
+| GET | `/players` | read | Canonical players with play aggregates; `q` filters names/aliases, `limit` defaults to 50 and clamps to 1–200 |
+| GET | `/players/suggest` | read | Lightweight autocomplete from the caller's own history; `q`, `limit` clamped to 10 |
+| GET | `/players/{id}` | read | Player profile and statistics; another user's player id is `404`, never `403` |
+| POST | `/players/merge` | write | Merge `source_id` into `target_id`; `400` invalid/self, `404` cross-user, `409` when both are on the same play |
 | GET | `/games` | read | Filters: `q`, `barcode`, `players`, `max_playtime`, `min_weight`, `max_weight`, `category`, `mechanic`, `status`, `sort` |
 | GET | `/games/{id}` | read | Full game, shelf state, setup notes, recent plays |
 | PATCH | `/games/{id}` | write | Partial shelf update; send `null` to clear rating/price; `clear_barcode` clears the barcode |
@@ -123,6 +127,22 @@ curl -X POST https://shelf.example.com/api/v1/plays \
 `client_play_id` is optional and at most 128 characters. Send the same value
 again to retry safely: the API answers `201` with the play created by the first
 request rather than creating a second one.
+
+Player names remain the recorded fact: the API never rewrites the spelling
+stored on a play, including BoardGameGeek imports. When a name resolves to a
+canonical player (by exact alias match ignoring case), each player entry in the
+response also carries `player_id`; unlinked players omit it:
+
+```json
+{
+  "data": {
+    "players": [
+      { "name": "Alex", "score": "42", "is_winner": true, "is_first_play": true, "player_id": 7 },
+      { "name": "Sam", "score": "38", "is_winner": false, "is_first_play": false }
+    ]
+  }
+}
+```
 
 BGG-imported plays (`origin: "bgg"`) cannot be edited or deleted through the
 API; log a local correction instead.
@@ -323,6 +343,119 @@ block:
 owned games with a price; `unplayed_capital_cents` is the recorded spend on
 owned games with no recorded plays; `median_cost_per_play_cents` is `null` when
 no owned game has both a price and plays. All amounts are integer minor units.
+
+### Players
+
+Play entries link to canonical per-user players while keeping the recorded
+`name` on every play unchanged. Statistics aggregate by canonical player, so
+spelling variants count as one person once linked. List and suggest endpoints
+are ordered by most recent play, then play frequency, then name.
+
+#### List players
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://shelf.example.com/api/v1/players?q=al&limit=50"
+```
+
+`limit` defaults to 50; numeric values are clamped to 1–200. A non-numeric
+limit is `400`. `q` is optional and matches names and aliases
+case-insensitively. The response always contains a `players` array (empty when
+there are no matches):
+
+```json
+{
+  "players": [
+    {
+      "id": 7,
+      "name": "Alex",
+      "plays": 12,
+      "wins": 5,
+      "last_played_at": "2026-10-20",
+      "aliases": ["Al", "Alex"]
+    }
+  ]
+}
+```
+
+#### Suggest players
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://shelf.example.com/api/v1/players/suggest?q=al&limit=10"
+```
+
+Autocomplete returns the same player summary shape, limited to at most 10
+players (the default; larger or non-positive values use 10). No history returns
+`{"players":[]}` rather than an error.
+
+#### Player profile
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" \
+  https://shelf.example.com/api/v1/players/7
+```
+
+The profile contains `total_plays`, `wins`, `win_rate` (0–1), `show_rates`
+(false below three plays so rate-based sections can be omitted), `first_plays`,
+`last_played_at`, `preferred_weight`, per-game records, head-to-head records
+against other linked players, and the ten most recent plays. `recent_plays`
+carry the recorded play spelling in `name`.
+
+```json
+{
+  "player": {
+    "id": 7,
+    "name": "Alex",
+    "aliases": ["Al", "Alex"],
+    "total_plays": 12,
+    "wins": 5,
+    "win_rate": 0.4167,
+    "show_rates": true,
+    "first_plays": 3,
+    "last_played_at": "2026-10-20",
+    "preferred_weight": "Medium",
+    "per_game": [
+      { "game_id": 17, "game_name": "Catan", "plays": 6, "wins": 3, "win_rate": 0.5 }
+    ],
+    "head_to_head": [
+      { "player_id": 9, "name": "Sam", "shared_plays": 4, "wins": 2, "opponent_wins": 2 }
+    ],
+    "recent_plays": [
+      {
+        "play_id": "pl_123",
+        "game_id": 17,
+        "game_name": "Catan",
+        "name": "Alex",
+        "played_at": "2026-10-20",
+        "won": true
+      }
+    ]
+  }
+}
+```
+
+Another user's player id and unknown or malformed ids return `404`, never `403`.
+
+#### Merge players
+
+```sh
+curl -X POST https://shelf.example.com/api/v1/players/merge \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"source_id": 8, "target_id": 7}'
+```
+
+```json
+{ "merged": true, "source_id": 8, "target_id": 7 }
+```
+
+All play links move from `source_id` to `target_id`, the source aliases and
+name are kept as aliases on the target, and the source player is removed in one
+transaction. Recorded player names on plays are unchanged. Missing or
+cross-user players return `404`; zero ids and self-merges return `400`; merging
+two players already linked on the same play returns `409` without changing
+either player.
 
 ### Venues
 

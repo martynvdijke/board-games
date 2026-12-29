@@ -14,6 +14,7 @@ import (
 	"boardgames/internal/collection"
 	"boardgames/internal/config"
 	"boardgames/internal/db"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 )
 
@@ -69,6 +70,7 @@ func main() {
 		panic(err)
 	}
 	playRepo := plays.NewRepo(database)
+	playRepo.SetPlayerResolver(players.NewRepo(database))
 
 	for i, g := range seedGames() {
 		var gameID int64

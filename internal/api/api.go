@@ -26,6 +26,7 @@ import (
 	"boardgames/internal/config"
 	"boardgames/internal/loans"
 	"boardgames/internal/observability"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 	"boardgames/internal/push"
 	"boardgames/internal/ratelimit"
@@ -46,6 +47,7 @@ type Handler struct {
 	Sync    *collection.SyncService
 	TRMNL   *trmnl.Service
 	Venues  *venues.Repo
+	Players *players.Repo
 	Push    *push.Store
 	// PushNotifier delivers to every registered device; it is separate from the
 	// notify chain so an admin test send reports its counts.
@@ -62,7 +64,9 @@ type Handler struct {
 // one composition path and silently left nil in the other.
 func NewHandler(cfg *config.Config, authManager *auth.Manager, accountService *account.Service, games *collection.Repo, playRepo *plays.Repo, loanRepo *loans.Repo, syncService *collection.SyncService, trmnlService *trmnl.Service, database *sql.DB, pushStore *push.Store, pushNotifier *push.Notifier) *Handler {
 	venueRepo := venues.NewRepo(database)
+	playerRepo := players.NewRepo(database)
 	playRepo.SetVenueResolver(venueRepo)
+	playRepo.SetPlayerResolver(playerRepo)
 	return &Handler{
 		Config:       cfg,
 		Auth:         authManager,
@@ -73,6 +77,7 @@ func NewHandler(cfg *config.Config, authManager *auth.Manager, accountService *a
 		Sync:         syncService,
 		TRMNL:        trmnlService,
 		Venues:       venueRepo,
+		Players:      playerRepo,
 		Push:         pushStore,
 		PushNotifier: pushNotifier,
 		DB:           database,
@@ -114,6 +119,10 @@ func (h *Handler) Routes() http.Handler {
 	v1.Handle("GET /me", auth.RequireScope("read", http.HandlerFunc(h.me)))
 	v1.Handle("GET /me/export", auth.RequireScope("read", http.HandlerFunc(h.exportMe)))
 	v1.Handle("DELETE /players", auth.RequireScope("write", http.HandlerFunc(h.removePlayer)))
+	v1.Handle("GET /players", auth.RequireScope("read", http.HandlerFunc(h.listPlayers)))
+	v1.Handle("GET /players/suggest", auth.RequireScope("read", http.HandlerFunc(h.suggestPlayers)))
+	v1.Handle("POST /players/merge", auth.RequireScope("write", http.HandlerFunc(h.mergePlayers)))
+	v1.Handle("GET /players/{id}", auth.RequireScope("read", http.HandlerFunc(h.getPlayer)))
 	v1.Handle("GET /games", auth.RequireScope("read", http.HandlerFunc(h.listGames)))
 	v1.Handle("GET /games/{id}", auth.RequireScope("read", http.HandlerFunc(h.getGame)))
 	v1.Handle("PATCH /games/{id}", auth.RequireScope("write", http.HandlerFunc(h.patchGame)))
@@ -421,6 +430,7 @@ type playPlayerJSON struct {
 	Score    string `json:"score,omitempty"`
 	IsWinner bool   `json:"is_winner"`
 	IsFirst  bool   `json:"is_first_play"`
+	PlayerID int64  `json:"player_id,omitempty"`
 }
 
 type playJSON struct {
@@ -448,7 +458,7 @@ func (h *Handler) playJSON(p plays.Play) playJSON {
 		out.ImageURL = h.absolute("/media/bgg/" + strconv.Itoa(p.BGGID) + ".jpg")
 	}
 	for _, p := range p.Players {
-		out.Players = append(out.Players, playPlayerJSON{Name: p.Name, Score: p.Score, IsWinner: p.IsWinner, IsFirst: p.IsFirst})
+		out.Players = append(out.Players, playPlayerJSON{Name: p.Name, Score: p.Score, IsWinner: p.IsWinner, IsFirst: p.IsFirst, PlayerID: p.PlayerID})
 	}
 	return out
 }

@@ -14,6 +14,7 @@ import (
 	"boardgames/internal/bgg"
 	"boardgames/internal/config"
 	"boardgames/internal/db"
+	"boardgames/internal/players"
 	"boardgames/internal/plays"
 
 	"go.opentelemetry.io/otel"
@@ -37,6 +38,9 @@ type SyncService struct {
 }
 
 func NewSyncService(database *sql.DB, client *bgg.Client, games *Repo, playRepo *plays.Repo, cfg *config.Config) *SyncService {
+	if playRepo != nil {
+		playRepo.SetPlayerResolver(players.NewRepo(database))
+	}
 	return &SyncService{DB: database, BGG: client, Games: games, Plays: playRepo, Config: cfg}
 }
 

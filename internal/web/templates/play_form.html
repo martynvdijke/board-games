@@ -37,9 +37,9 @@
     {{if $d.KnownPlayers}}
     <fieldset class="players-fieldset known-players">
       <legend>Played with before</legend>
-      <p class="field-hint known-players-hint">Tick everyone who joined. You can still type a new name below.</p>
+      <p class="field-hint known-players-hint">Tick everyone who joined. Start typing in a player row to pick a saved name, or type a new one — new names are saved for next time.</p>
       <div class="known-player-chips">
-        {{range $d.KnownPlayers}}<label class="known-player-chip"><input type="checkbox" data-known-player value="{{.}}"><span>{{.}}</span></label>{{end}}
+        {{range $d.KnownPlayers}}<label class="known-player-chip"><input type="checkbox" data-known-player value="{{.Name}}"><span>{{.Name}}</span></label>{{end}}
       </div>
     </fieldset>
     {{end}}
@@ -49,11 +49,15 @@
         <legend>Players</legend>
         <button class="button button--quiet button--small" type="button" data-add-player><svg><use href="#i-plus"/></svg> Add player</button>
       </div>
-      <div class="player-rows" data-player-rows>
+      <div class="player-rows" data-player-rows data-player-suggest-url="/players/suggest">
         {{range $i, $p := $d.Attempt.Players}}
         <div class="player-row" data-player-row>
           <span class="player-index">{{add $i 1}}</span>
-          <label class="field"><span class="sr-only">Player name</span><input type="text" name="player_name" value="{{$p.Name}}" placeholder="Player name" autocomplete="off"></label>
+          <div class="field ac-field">
+            <label class="sr-only" for="player-name-{{$i}}">Player name</label>
+            <input id="player-name-{{$i}}" type="text" name="player_name" value="{{$p.Name}}" placeholder="Player name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="player-name-{{$i}}-list" data-player-autocomplete>
+            <ul class="ac-list" id="player-name-{{$i}}-list" role="listbox" aria-label="Saved players" hidden></ul>
+          </div>
           <label class="field field--score"><span class="sr-only">Score</span><input type="text" name="player_score" value="{{$p.Score}}" placeholder="Score"></label>
           <label class="check check--inline"><input type="checkbox" name="player_winner" value="{{$i}}" {{if $p.IsWinner}}checked{{end}}><span>Won</span></label>
           <label class="check check--inline"><input type="checkbox" name="player_first" value="{{$i}}" {{if $p.IsFirst}}checked{{end}}><span>First play</span></label>
@@ -61,7 +65,7 @@
         </div>
         {{end}}
       </div>
-      <p class="field-hint">Names are enough. Scores and winners are optional — tick First play for anyone trying this game for the first time.</p>
+      <p class="field-hint">Names are enough. Scores and winners are optional — tick First play for anyone trying this game for the first time. Saved names appear as you type, or type a new one to remember it.</p>
     </fieldset>
 
     <label class="field"><span>Notes</span><textarea name="notes" rows="4" placeholder="What happened? House rules, best moment, who swore they'd never play again…">{{$d.Attempt.Notes}}</textarea></label>

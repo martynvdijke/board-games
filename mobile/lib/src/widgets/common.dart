@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../theme/tokens.dart';
+import '../utils.dart';
 
 class ShelfLogo extends StatelessWidget {
   const ShelfLogo({super.key, this.size = 40, this.onDark = false});
@@ -180,6 +181,37 @@ class ErrorView extends StatelessWidget {
             OutlinedButton(onPressed: onRetry, child: const Text('Try again')),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class PlayerAvatar extends StatelessWidget {
+  const PlayerAvatar(this.name, {super.key, this.size = 44});
+
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        initialsOf(name),
+        style: TextStyle(
+          fontFamily: 'Newsreader',
+          fontWeight: FontWeight.w600,
+          fontSize: size * .38,
+          height: 1,
+          color: scheme.primary,
+        ),
       ),
     );
   }

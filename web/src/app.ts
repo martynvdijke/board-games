@@ -1,5 +1,6 @@
 import { track } from './analytics'
 import { debounce } from './debounce'
+import { nextOptionIndex, suggestionMeta, type PlayerSuggestion } from './player-suggest'
 import { shelfQuery } from './url'
 
 const CSRF = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''
@@ -257,6 +258,8 @@ function initPlayerRows(): void {
   if (!container || !add) return
 
   const MAX_PLAYERS = 20
+  const suggestEndpoint = container.dataset.playerSuggestUrl ?? '/players/suggest'
+  let rowSeq = 0
   const knownBoxes = Array.from(document.querySelectorAll<HTMLInputElement>('[data-known-player]'))
   const normalise = (value: string | null | undefined): string => (value ?? '').trim().toLowerCase()
 
@@ -283,19 +286,175 @@ function initPlayerRows(): void {
     })
   }
 
+  // Autocomplete for one row: fetches /players/suggest, supports keyboard and
+  // mouse selection, and quietly falls back to free text if the request fails.
+  const setupAutocomplete = (input: HTMLInputElement): void => {
+    const listId = input.getAttribute('aria-controls')
+    const list = listId ? document.getElementById(listId) : null
+    if (!(list instanceof HTMLUListElement)) return
+
+    let items: PlayerSuggestion[] = []
+    let active = -1
+    let requestSeq = 0
+    let controller: AbortController | undefined
+
+    const close = () => {
+      list.hidden = true
+      list.replaceChildren()
+      items = []
+      active = -1
+      input.setAttribute('aria-expanded', 'false')
+      input.removeAttribute('aria-activedescendant')
+    }
+
+    const syncActive = () => {
+      Array.from(list.children).forEach((child, index) => {
+        child.setAttribute('aria-selected', String(index === active))
+      })
+      if (active >= 0 && active < items.length) {
+        input.setAttribute('aria-activedescendant', `${list.id}-opt-${active}`)
+        list.children[active]?.scrollIntoView({ block: 'nearest' })
+      } else {
+        input.removeAttribute('aria-activedescendant')
+      }
+    }
+
+    const choose = (index: number) => {
+      const suggestion = items[index]
+      if (!suggestion) return
+      input.value = suggestion.name
+      close()
+      syncKnown()
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    const render = () => {
+      if (items.length === 0) {
+        close()
+        return
+      }
+      const fragment = document.createDocumentFragment()
+      items.forEach((suggestion, index) => {
+        const option = document.createElement('li')
+        option.className = 'ac-option'
+        option.id = `${list.id}-opt-${index}`
+        option.setAttribute('role', 'option')
+        option.setAttribute('aria-selected', String(index === active))
+
+        const name = document.createElement('span')
+        name.className = 'ac-option-name'
+        name.textContent = suggestion.name
+        const meta = document.createElement('span')
+        meta.className = 'ac-option-meta'
+        meta.textContent = suggestionMeta(suggestion)
+        option.append(name, meta)
+
+        option.addEventListener('pointerdown', (event) => {
+          event.preventDefault()
+          choose(index)
+        })
+        option.addEventListener('click', (event) => {
+          event.preventDefault()
+          if (!list.hidden) choose(index)
+        })
+        fragment.appendChild(option)
+      })
+      list.replaceChildren(fragment)
+      list.hidden = false
+      input.setAttribute('aria-expanded', 'true')
+      syncActive()
+    }
+
+    const fetchSuggestions = async (query: string): Promise<void> => {
+      const request = ++requestSeq
+      controller?.abort()
+      controller = new AbortController()
+      try {
+        const response = await fetch(`${suggestEndpoint}?q=${encodeURIComponent(query)}`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const payload = (await response.json()) as { players?: PlayerSuggestion[] }
+        if (request !== requestSeq) return
+        items = Array.isArray(payload.players) ? payload.players.slice(0, 10) : []
+        active = -1
+        if (document.activeElement === input) render()
+        else close()
+      } catch (error) {
+        if ((error as DOMException).name === 'AbortError') return
+        if (request !== requestSeq) return
+        // Free text still works when the lookup is unavailable.
+        close()
+      }
+    }
+
+    const debouncedFetch = debounce((query: string) => {
+      void fetchSuggestions(query)
+    }, 150)
+
+    input.addEventListener('input', () => {
+      syncKnown()
+      active = -1
+      debouncedFetch(input.value.trim())
+    })
+    input.addEventListener('focus', () => {
+      void fetchSuggestions(input.value.trim())
+    })
+    input.addEventListener('blur', close)
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown') {
+        if (list.hidden) {
+          event.preventDefault()
+          void fetchSuggestions(input.value.trim())
+          return
+        }
+        if (items.length === 0) return
+        event.preventDefault()
+        active = nextOptionIndex(active, items.length, 1)
+        syncActive()
+      } else if (event.key === 'ArrowUp') {
+        if (list.hidden || items.length === 0) return
+        event.preventDefault()
+        active = nextOptionIndex(active, items.length, -1)
+        syncActive()
+      } else if (event.key === 'Enter') {
+        if (!list.hidden && active >= 0 && active < items.length) {
+          event.preventDefault()
+          choose(active)
+        }
+      } else if (event.key === 'Escape') {
+        if (!list.hidden) {
+          event.preventDefault()
+          close()
+        }
+      } else if (event.key === 'Tab') {
+        close()
+      }
+    })
+  }
+
   const createRow = (name = ''): HTMLElement => {
     const row = document.createElement('div')
     row.className = 'player-row'
     row.dataset.playerRow = ''
+    const uid = `player-name-new-${++rowSeq}`
     row.innerHTML = `
       <span class="player-index"></span>
-      <label class="field"><span class="sr-only">Player name</span><input type="text" name="player_name" placeholder="Player name" autocomplete="off"></label>
+      <div class="field ac-field">
+        <label class="sr-only" for="${uid}">Player name</label>
+        <input id="${uid}" type="text" name="player_name" placeholder="Player name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="${uid}-list" data-player-autocomplete>
+        <ul class="ac-list" id="${uid}-list" role="listbox" aria-label="Saved players" hidden></ul>
+      </div>
       <label class="field field--score"><span class="sr-only">Score</span><input type="text" name="player_score" placeholder="Score"></label>
       <label class="check check--inline"><input type="checkbox" name="player_winner" value=""><span>Won</span></label>
       <label class="check check--inline"><input type="checkbox" name="player_first" value=""><span>First time</span></label>
       <button class="icon-button icon-button--danger" type="button" data-remove-player aria-label="Remove player"><svg><use href="#i-close"/></svg></button>`
     const input = nameInput(row)
-    if (input) input.value = name
+    if (input) {
+      input.value = name
+      setupAutocomplete(input)
+    }
     container.appendChild(row)
     renumber()
     return row
@@ -357,6 +516,10 @@ function initPlayerRows(): void {
     })
   })
 
+  rows().forEach((row) => {
+    const input = nameInput(row)
+    if (input) setupAutocomplete(input)
+  })
   renumber()
   syncKnown()
 }

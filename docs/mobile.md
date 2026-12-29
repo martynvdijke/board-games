@@ -82,7 +82,11 @@ also want to end it server-side.
 - Play timeline grouped by month, with local edit/delete and "Log again"
   (copies the lineup into a fresh local play)
 - Log a play with date, location, duration, rounds, players, scores, winners,
-  and notes
+  and notes; player names autocomplete from saved players while free text still
+  works for someone new
+- Players browser from Stats, with search and pull-to-refresh, opening a player
+  profile with plays, wins, recent plays, first plays, preferred weight,
+  per-game breakdown, head-to-head and (after three plays) win rates
 - Yearly statistics, monthly chart, most played, leaderboard, weight bands,
   and shelf of shame
 - Theme: system, light, or dark
@@ -137,7 +141,7 @@ The app sends `POST /api/send` with a strict allowlist:
 
 | Event | Property | Allowed values |
 | --- | --- | --- |
-| `screen_view` | `screen` | `shelf`, `game_detail`, `plays`, `stats`, `settings` |
+| `screen_view` | `screen` | `shelf`, `game_detail`, `plays`, `play_form`, `stats`, `players`, `player_profile`, `settings`, `onboarding` |
 | `shelf_search` | `has_query` | boolean |
 | `play_submitted` | `mode` | `create`, `edit` |
 | `sync_started` | — | — |
@@ -164,7 +168,7 @@ The app uses Riverpod 3, `package:http`, `flutter_secure_storage`,
 ```text
 api/          HTTP client and tolerant DTOs
 auth/         secure storage and auth controller
-screens/      onboarding, shelf, game, plays, form, stats, settings, scanner, labels
+screens/      onboarding, shelf, game, plays, form, stats, players, profile, settings, scanner, labels
 scanner/      QR payloads, barcode normalisation, OCR title matching, label PDFs
 telemetry/    OTLP/HTTP and Umami exporters
 theme/        warm editorial tokens and Material 3 theme
