@@ -1,3 +1,10 @@
+## [1.26.1](https://github.com/martynvdijke/board-games/compare/v1.26.0...v1.26.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **demo:** stop seeding sample plays at startup ([cb6cbc3](https://github.com/martynvdijke/board-games/commit/cb6cbc3f06ca5d382685a0330aacec944366fbab))
+
 # [1.26.0](https://github.com/martynvdijke/board-games/compare/v1.25.1...v1.26.0) (2026-12-29)
 
 
