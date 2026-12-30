@@ -81,8 +81,8 @@ func TestEnsureCreatesWorkingDemoAccount(t *testing.T) {
 	if shelf == 0 {
 		t.Error("demo shelf is empty")
 	}
-	if plays == 0 {
-		t.Error("demo play log is empty")
+	if plays != 0 {
+		t.Errorf("demo play log = %d, want 0 seeded plays", plays)
 	}
 }
 

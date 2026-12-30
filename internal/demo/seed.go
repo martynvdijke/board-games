@@ -5,13 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"boardgames/internal/bgg"
 	"boardgames/internal/collection"
 	"boardgames/internal/db"
-	"boardgames/internal/players"
-	"boardgames/internal/plays"
 )
 
 type sampleGame struct {
@@ -104,104 +101,27 @@ func ensureShelfRow(ctx context.Context, tx *sql.Tx, userID string, gameID int64
 	return err
 }
 
-// seed adds a small, generic sample shelf and play log once. It is a no-op
-// when the demo user already has shelf rows or plays.
+// seed adds a small, generic sample shelf once. It is a no-op when the demo
+// user already has shelf rows.
 func (s *Service) seed(ctx context.Context, userID string) error {
 	var shelfCount int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_games WHERE user_id=?`, userID).Scan(&shelfCount); err != nil {
 		return err
 	}
-	gameIDs := map[int]int64{}
-	if shelfCount == 0 {
-		err := db.WithTx(ctx, s.DB, func(tx *sql.Tx) error {
-			for _, g := range sampleGames {
-				gameID, err := ensureSampleGame(ctx, tx, userID, g)
-				if err != nil {
-					return err
-				}
-				gameIDs[g.bggID] = gameID
-				if _, err := tx.ExecContext(ctx, `UPDATE user_games SET notes=?,location=?,acquisition_date=?,user_rating=?,updated_at=?
-					WHERE user_id=? AND game_id=?`, g.notes, g.location, g.acquired, g.userRating, db.Now(), userID, gameID); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	var playCount int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM plays WHERE user_id=?`, userID).Scan(&playCount); err != nil {
-		return err
-	}
-	if playCount > 0 {
+	if shelfCount > 0 {
 		return nil
 	}
-
-	if len(gameIDs) == 0 {
-		// Shelf rows existed before this run (for example after a partial seed).
-		rows, err := s.DB.QueryContext(ctx, `SELECT g.bgg_id,ug.game_id FROM user_games ug JOIN games g ON g.id=ug.game_id
-			WHERE ug.user_id=? ORDER BY ug.game_id LIMIT 4`, userID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var bggID int
-			var gameID int64
-			if err := rows.Scan(&bggID, &gameID); err != nil {
-				rows.Close()
+	return db.WithTx(ctx, s.DB, func(tx *sql.Tx) error {
+		for _, g := range sampleGames {
+			gameID, err := ensureSampleGame(ctx, tx, userID, g)
+			if err != nil {
 				return err
 			}
-			gameIDs[bggID] = gameID
+			if _, err := tx.ExecContext(ctx, `UPDATE user_games SET notes=?,location=?,acquisition_date=?,user_rating=?,updated_at=?
+				WHERE user_id=? AND game_id=?`, g.notes, g.location, g.acquired, g.userRating, db.Now(), userID, gameID); err != nil {
+				return err
+			}
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-	}
-
-	playSpecs := []struct {
-		bggID    int
-		daysAgo  int
-		duration int
-		notes    string
-		alex     string
-		sam      string
-		alexWins bool
-	}{
-		{13, 2, 75, "A close game decided by the longest road.", "10", "9", true},
-		{266192, 9, 55, "Sam built a strong wetland engine.", "72", "81", false},
-		{9209, 16, 40, "Quick evening game with tea.", "118", "102", true},
-		{230802, 23, 35, "First outing for the new tile bag.", "64", "58", true},
-	}
-	repo := plays.NewRepo(s.DB)
-	repo.SetPlayerResolver(players.NewRepo(s.DB))
-	now := time.Now().UTC()
-	for i, spec := range playSpecs {
-		gameID, ok := gameIDs[spec.bggID]
-		if !ok {
-			continue
-		}
-		players := []plays.Player{{Name: "Alex", Score: spec.alex, IsWinner: spec.alexWins}}
-		if !spec.alexWins {
-			players[0].IsWinner = false
-		}
-		players = append(players, plays.Player{Name: "Sam", Score: spec.sam, IsWinner: !spec.alexWins})
-		in := plays.Input{
-			GameID:   gameID,
-			PlayedAt: now.AddDate(0, 0, -spec.daysAgo).Format("2006-01-02"),
-			Location: "Home",
-			Duration: spec.duration,
-			Quantity: 1,
-			Notes:    spec.notes,
-			Players:  players,
-		}
-		if _, err := repo.Create(ctx, userID, in, "UTC"); err != nil {
-			return fmt.Errorf("create sample play %d: %w", i+1, err)
-		}
-	}
-	return nil
+		return nil
+	})
 }
